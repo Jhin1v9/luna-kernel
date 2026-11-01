@@ -55,7 +55,7 @@ async function voiceCallPlace(params = {}) {
     const cols = (await q(
       `SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='jobs'`)).map((r) => r.column_name);
     if (!cols.includes('job_type') || !cols.includes('payload')) return err('tabela jobs sem job_type/payload');
-    const id = 'call-' + Date.now();
+    const id = require('crypto').randomUUID(); // v16.105-uuid (fix da Luna: Postgres exige uuid, nao call-timestamp)
     const row = {};
     if (cols.includes('id')) row.id = id;
     row.job_type = 'voice.call';

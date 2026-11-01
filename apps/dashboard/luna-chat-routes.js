@@ -52,7 +52,10 @@ async function getLunaSoul() {
 
     // v8.0: Wire extension handler to LunaSoul for tool execution
     try {
-      const expressApp = require('./luna-server').app || global.__lunaApp;
+      // v16.67-canonical-extension-handler: o app ativo e o handler com as sessoes reais vem primeiro.
+      // require('./luna-server') fica so como fallback standalone; carrega-lo
+      // antes criava um segundo servidor/handler vazio e sequestrava o global.
+      const expressApp = global.__lunaApp || require('./luna-server').app;
       if (expressApp && expressApp.locals && expressApp.locals.extensionHandler) {
         expressApp.locals.extensionHandler.setToolExecutor(async (tool, params, sessionId) => {
           // Map web session to Luna Soul session

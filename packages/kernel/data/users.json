@@ -1,0 +1,22 @@
+{
+  "users": {
+    "abner": {
+      "name": "Abner",
+      "role": "Admin",
+      "color": "#3742fa",
+      "passwordHash": "$2b$10$KnJlQTb9opcUu2EVPkw56ez410v9.LNBFLNGV200EiXskvMjjnUla"
+    },
+    "nonoke": {
+      "name": "Nonoke",
+      "role": "Admin",
+      "color": "#3742fa",
+      "passwordHash": "$2b$10$KnJlQTb9opcUu2EVPkw56ez410v9.LNBFLNGV200EiXskvMjjnUla"
+    },
+    "elias": {
+      "name": "Elias",
+      "role": "Admin",
+      "color": "#3742fa",
+      "passwordHash": "$2b$10$KnJlQTb9opcUu2EVPkw56ez410v9.LNBFLNGV200EiXskvMjjnUla"
+    }
+  }
+}

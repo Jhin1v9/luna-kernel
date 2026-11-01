@@ -3504,6 +3504,21 @@ class KimiBridge {
 
       // v10.36-fix: Close any other leftover landing-page tabs.
       await this._closeStaleProviderTabs(context, newPage, provider);
+      // v16.131 — tab manager (decreto owner 31/10): MAX 3 abas kimi.ai/chat.
+      // Quando uma 4a abre, as mais velhas SEM sessao ativa fecham sozinhas.
+      try {
+        const _kp = context.pages().filter(p => { try { return p.url().includes('kimi.ai/chat/'); } catch (e) { return false; } });
+        const _inUse = new Set();
+        for (const _s of (this.sessions ? this.sessions.values() : [])) { if (_s && _s.page) _inUse.add(_s.page); }
+        let _excesso = _kp.length - 3;
+        for (const _p of _kp) {
+          if (_excesso <= 0) break;
+          if (_p === newPage) continue; // a aba nova fica
+          if (_inUse.has(_p)) continue; // sessao ativa fica
+          try { await _p.close(); console.log('[v16.131] aba morta fechada: ' + _p.url().slice(0, 60)); } catch (e) {}
+          _excesso--;
+        }
+      } catch (e) { console.log('[v16.131] erro: ' + e.message); }
     }
 
     let newUrl = newPage ? newPage.url() : openedUrl;
@@ -4281,7 +4296,26 @@ class KimiBridge {
    * on Kimi's landing/agent page. We use document.execCommand('insertText')
    * inside the focused editor, which Lexical observes correctly.
    */
+  // v16.75-printscreen-paste: cola a imagem do clipboard no composer da aba
+  // Kimi (a tool printScreen ja copiou a captura pro clipboard via PowerShell).
+  async pasteClipboardImage() {
+    const page = this.page;
+    if (!page) throw new Error('pasteClipboardImage: sem page');
+    const composer = page.locator('textarea, [contenteditable="true"]').first();
+    await composer.click();
+    await page.waitForTimeout(400);
+    await page.keyboard.press('Control+V');
+    await page.waitForTimeout(2500);
+    if (typeof log !== 'undefined') log.info('[pasteClipboardImage] imagem colada no composer');
+  }
+
   async _fillContentEditable(inputLocator, text) {
+    // v16.112-isgen-absoluto (owner 30/10): kernel ESCREVENDO = verdade
+    // absoluta — nao existe geracao do modelo agora. Reseta o estado na hora.
+    this._kernelInjecting = true;
+    this._ngtDone = true;
+    this._ngtStableSince = 0;
+    setTimeout(() => { this._kernelInjecting = false; }, 15000);
     await inputLocator.evaluate((el) => el.focus());
     const cleared = await inputLocator.evaluate((el) => {
       const tag = (el.tagName || '').toLowerCase();
@@ -5430,6 +5464,16 @@ class KimiBridge {
     }
 
     try {
+      // v16.113-launch-mutex (owner 30/10): fim do double-launch. Lock global
+      // com validade de 30s — quem chega segundo PULA (o primeiro ja esta
+      // subindo o Chrome pro mesmo perfil; duplicata = lock de perfil =
+      // CDP disconnect = o ciclo que reiniciava o kernel a tarde inteira).
+      const _lk1 = (global.__lunaLaunchLock || 0);
+      if (Date.now() - _lk1 < 30000) {
+        log.info('[v16.113] launch de Chrome ja em andamento — duplicata pulada');
+        return { running: true, started: false, skipped: true };
+      }
+      global.__lunaLaunchLock = Date.now();
       log.info(`Starting ${chromePath} with Luna profile (synced from user): ${profileDir}`);
 
       const extensionPath = path.join(__dirname, 'luna-extension');
@@ -6825,6 +6869,20 @@ class KimiBridge {
   }
 
   /**
+   * v16.141 fase 2: New Turn Reset — zera estado de stream do turno anterior.
+   * (extensao ficava com isStreaming/thinking stale e travava o 2o turno na mesma aba)
+   */
+  async resetUserStreamState(userId) {
+    try {
+      await this._stopDomPoller(userId).catch(() => {});
+      const session = this.userSessions.get(userId);
+      if (session) { session.isStreaming = false; session.lastStreamState = null; }
+      this.domEventQueues.delete(userId);
+      console.log('[v16.141] resetUserStreamState: stream state zerado para ' + hashUserId(userId));
+    } catch (e) { console.warn('[v16.141] resetUserStreamState falhou: ' + e.message); }
+  }
+
+  /**
    * v7.0: Enqueue a DOM event for a user.
    */
   _enqueueDomEvent(userId, event) {
@@ -7376,6 +7434,17 @@ class KimiBridge {
         const isContextLimit = this._isContextLimitResponse(structureBased.response);
         log.info(`[_poll] dom-structure: thinking=${structureBased.thinking.length}, response=${structureBased.response.length}, tools=${(structureBased.detectedTools || []).length}, isContextLimit=${isContextLimit}, debug=${JSON.stringify(structureBased._debug || {})}`);
         const { _debug, ...rest } = structureBased;
+        // v16.92-share-arrow (owner 29/10): a seta Share_a so aparece quando a
+        // geracao TERMINOU — fallback do marker isgen:false.
+        let _shareFound = false;
+        try {
+          _shareFound = await page.evaluate(() => {
+            const segs = document.querySelectorAll('.segment-assistant');
+            const last = segs[segs.length - 1];
+            if (!last) return false;
+            return !!(last.querySelector('.iconify[name="Share_a"], svg[name="Share_a"], [name="Share_a"]'));
+          });
+        } catch (e) {}
         // v16.14-fix (NGT-1): REDE MANDA. (1) fato de rede (body completo/correlacao
         // de conteudo com a cauda da resposta) => isGenerating=false, vetando
         // TODOS os sinais DOM. (2) resposta estavel >=45s sem rede => completa
@@ -7396,10 +7465,25 @@ class KimiBridge {
           }
         } catch (_) {}
         if (!_ngtDone && /isgen\s*:\s*false/i.test(String(rest.response || '').slice(-200))) _ngtDone = true; // v16.15-fix: marker do modelo = fim de acao
+        if (!_ngtDone && _shareFound) { _ngtDone = true; } // v16.92-share-arrow: seta = geracao terminou
         if (_ngtDone) {
           return { ...rest, isContextLimit, canSteer, isGenerating: false };
         }
         const _ngtNow = Date.now();
+        // v16.84-watchdog-think (owner 29/10): turno morto MID-THINKING —
+        // thinking congelado + response VAZIA por 45s = aposentar isGenerating.
+        // (v16.14 so cobre response nao-vazio; o stall thinking=159/response=0
+        //  passava reto e segurava a fila do privado por horas)
+        if (!rest.response && rest.thinking && rest.thinking === this._ngtLastThink) {
+          if (!this._ngtThinkStableSince) this._ngtThinkStableSince = _ngtNow;
+          else if (_ngtNow - this._ngtThinkStableSince > 45000) {
+            log.info('[WATCHDOG-THINK] v16.84: thinking congelado ha 45s sem resposta — aposentando isGenerating.');
+            return { ...rest, isContextLimit, canSteer, isGenerating: false, _thinkStall: true };
+          }
+        } else {
+          this._ngtThinkStableSince = 0;
+          this._ngtLastThink = rest.thinking || '';
+        }
         if (rest.response && rest.response === this._ngtLastResp) {
           if (!this._ngtStableSince) this._ngtStableSince = _ngtNow;
           else if (_ngtNow - this._ngtStableSince > 45000) {
@@ -7435,6 +7519,11 @@ class KimiBridge {
         }
         if (generic.response || (generic.detectedTools && generic.detectedTools.length > 0)) {
           let uiState = await this._detectUiState(page, provider);
+          // v16.146b: Output stopped detectado -> auto-'continuar' (uma vez por parada)
+          if (uiState && uiState.outputStoppedEdge) {
+            console.log('[v16.146] Output stopped — auto-continuar');
+            try { if (typeof this._steerInput === 'function') { this._steerInput(userId, 'continuar').catch(function () {}); } } catch (e) {}
+          }
           // v10.27-fix: DeepSeek's send button is disabled when the input is empty,
           // so _detectUiState reports canSteer=false/isGenerating=true forever.
           // Use response stability as a completion heuristic for non-Kimi providers.
@@ -7596,7 +7685,7 @@ class KimiBridge {
       // completava, a soul nao chegava no toolLoop e o resultado da tool nao
       // voltava, mesmo com a tool executada e o corpo da resposta na rede.
       const networkFinished = !!(this.interceptor && this.interceptor._generation > 0 && this.interceptor.completedGeneration === this.interceptor._generation);
-      if (hasLoading && !result.isGenerating && !networkFinished) {
+      if (hasLoading && !result.isGenerating && !networkFinished && !this._kernelInjecting) { // v16.112-isgen-absoluto: kernel escrevendo = sem geracao
         log.info(`[_detectUiState] forcing isGenerating=true because active loading/thinking indicators are visible`);
         result.isGenerating = true;
       }
@@ -7613,6 +7702,16 @@ class KimiBridge {
   async _hasActiveLoadingIndicators(page) {
     try {
       return await page.evaluate(() => {
+        // v16.127c — decreto isgen (owner 30/10): isgen:false no FIM do ultimo
+        // segmento assistant = geracao ENCERRADA. Aposenta spinner/cursor residual.
+        // A UI ja sabe que acabou (botoes, share); o kernel obedecia ao DOM errado.
+        try {
+          const _segs = Array.from(document.querySelectorAll('.segment-container'));
+          const _last = _segs.length ? _segs[_segs.length - 1] : null;
+          const _t = _last ? String(_last.innerText || '') : '';
+          if (_t.indexOf('isgen:false') !== -1) return false; // v16.140: veto por PRESENCA — isgen pode vir no meio da msg (modelo escreve prosa depois)
+        } catch (e) { /* segue com os indicadores */ }
+
         // 1. Spinners / loading dots
         const spinnerSelectors = [
           '.loading-spinner', '.spinner', '.loading-dots', '.animate-spin',
@@ -8780,6 +8879,67 @@ class KimiBridge {
               file._injected = true;
             } catch (e) {
               log.error(`[sendMessageStream] Failed to decode ${file.name}: ${e.message}`);
+            }
+          }
+        }
+        // v16.111-clipboard (owner 30/10): IMAGEM viaja por CLIPBOARD de
+        // verdade (Ctrl+C/Ctrl+V — decreto owner). Rota: temp file ->
+        // Set-Clipboard -Path -> pasteClipboardImage (v16.75, provado no
+        // printScreen). setInputFiles falhava silencioso e foi rebaixado
+        // pra nao-imagens (pdf/html continuam por ele).
+        for (const file of options.files) {
+          if (file._injected) continue;
+          if (file.data && file.data.includes('base64')) {
+            try {
+              const _b64 = file.data.replace(/^data:.*?;base64,/, '');
+              const _os = require('os');
+              const _path2 = require('path');
+              const _fs2 = require('fs');
+              const _cp = require('child_process');
+              const _isImg = !!(file.type && String(file.type).startsWith('image/'));
+              const _safe = String(file.name || 'anexo').replace(/[^w.-]/g, '_');
+              const _tmp = _path2.join(_os.tmpdir(), 'luna-file-' + Date.now() + '-' + _safe);
+              _fs2.writeFileSync(_tmp, Buffer.from(_b64, 'base64'));
+              if (_isImg && typeof this.pasteClipboardImage === 'function') {
+                const _cmd = 'Set-Clipboard -Path ' + String.fromCharCode(34) + _tmp + String.fromCharCode(34);
+                await new Promise((res, rej) => _cp.exec('powershell -NoProfile -Command ' + _cmd, (e) => e ? rej(e) : res()));
+                await page.waitForTimeout(600);
+                await this.pasteClipboardImage();
+                await page.waitForTimeout(2000);
+                log.info('[sendMessageStream] v16.111: imagem COLADA via clipboard: ' + _safe);
+              } else {
+                const _fi = page.locator('input[type="file"]').first();
+                await _fi.setInputFiles(_tmp);
+                await page.waitForTimeout(2500);
+                log.info('[sendMessageStream] v16.111: arquivo anexado (setInputFiles): ' + _safe);
+              }
+              file._injected = true;
+              setTimeout(() => { try { _fs2.unlinkSync(_tmp); } catch (e) {} }, 60000);
+            } catch (e) {
+              log.error('[sendMessageStream] v16.111: falha ao anexar: ' + (e && e.message ? e.message : e));
+            }
+          }
+        }        // v16.109-img (owner 30/10): imagens anexam de verdade — antes eram
+        // silenciosamente descartadas (o injector so tratava .txt).
+        for (const file of options.files) {
+          if (file._injected) continue;
+          if (file.type && String(file.type).startsWith('image/') && file.data && file.data.includes('base64')) {
+            try {
+              const _b64 = file.data.replace(/^data:.*?;base64,/, '');
+              const _os = require('os');
+              const _path2 = require('path');
+              const _fs2 = require('fs');
+              const _safe = String(file.name || 'imagem.png').replace(/[^w.-]/g, '_');
+              const _tmp = _path2.join(_os.tmpdir(), 'luna-img-' + Date.now() + '-' + _safe);
+              _fs2.writeFileSync(_tmp, Buffer.from(_b64, 'base64'));
+              const _fi = page.locator('input[type="file"]').first();
+              await _fi.setInputFiles(_tmp);
+              await page.waitForTimeout(2500); // chip da imagem renderiza
+              file._injected = true;
+              log.info('[sendMessageStream] v16.109: imagem anexada no composer: ' + _safe);
+              setTimeout(() => { try { _fs2.unlinkSync(_tmp); } catch (e) {} }, 60000);
+            } catch (e) {
+              log.error('[sendMessageStream] v16.109: falha ao anexar imagem: ' + (e && e.message ? e.message : e));
             }
           }
         }

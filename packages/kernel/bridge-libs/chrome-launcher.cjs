@@ -241,6 +241,21 @@ class ChromeLauncher {
       };
     }
     this.logger.info(`Selected Chrome .deb: ${chromePath}`);
+    // v16.113-launch-mutex (owner 30/10): segundo chamador AGUARDA o primeiro
+    // subir (probe da porta ate 15s) em vez de lancar duplicata.
+    const _lk2 = (global.__lunaLaunchLock || 0);
+    if (Date.now() - _lk2 < 30000 && _lk2 > 0) {
+      this.logger.info('[v16.113] launch em andamento — aguardando o existente subir');
+      const _deadline = Date.now() + 15000;
+      while (Date.now() < _deadline) {
+        if (await this._probePort(startPort)) {
+          return { pid: null, port: startPort, cdpUrl: this._makeCdpUrl(startPort), reused: true };
+        }
+        await new Promise(r => setTimeout(r, 1000));
+      }
+      this.logger.warn('[v16.113] espera esgotada — assumindo lock (stale) e lancando');
+    }
+    global.__lunaLaunchLock = Date.now();
     this.logger.info(`Starting Chrome with persistent profile: ${profileDir}`);
 
     const extensionArgs = [];

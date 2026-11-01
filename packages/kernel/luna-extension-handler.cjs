@@ -196,6 +196,32 @@ class LunaExtensionHandler extends EventEmitter {
       // Debug logging only — actual consumption is via buffer
       if (data && data.response !== undefined) {
         console.log(`[LunaExt] Stream state: thinking=${(data.thinking||'').length} response=${(data.response||'').length} isStreaming=${data.isStreaming} (session=${sessionId})`);
+        // v16.127: isgen:false = protocolo de encerramento — REI absoluto sobre heuristic de DOM.
+        // A UI ja mostrou a msg completa (botoes, share, isgen:false); o kernel estava cego.
+        if (data.isStreaming && (String(data.response || '').includes('isgen:false') || String(data.thinking || '').includes('isgen:false'))) {
+          console.log('[LunaExt] v16.127: isgen:false detectado no texto — stream ENCERRADO por decreto sessao=' + sessionId);
+          data.isStreaming = false;
+        }
+        // v16.94-ext-watchdog: thinking congelado + response vazio + isStreaming
+        // por 45s = turno morto -> aposenta (mesmo contrato do v16.84, via ext).
+        // v16.127b: comparacao por tamanho+cabeca — cursor piscante alterava o ultimo char
+        // da string, zerava o cronometro invisivel e o watchdog nunca disparava.
+        if (data.isStreaming) {
+          const _ew = this._extWatchdog || (this._extWatchdog = new Map());
+          const _ep = _ew.get(sessionId) || { think: '', since: 0 };
+          const _et = String(data.thinking || '');
+          const _er = String(data.response || '');
+          if (_et && !_er && _et.length === _ep.think.length && _et.slice(0, 60) === _ep.think.slice(0, 60)) {
+            if (!_ep.since) _ep.since = Date.now();
+            else if (Date.now() - _ep.since > 45000) {
+              console.log('[LunaExt] v16.94 watchdog: thinking congelado 45s sem resposta — aposentando isStreaming sessao=' + sessionId);
+              data.isStreaming = false;
+              _ep.since = 0;
+            }
+          } else { _ep.since = 0; }
+          _ep.think = _et;
+          _ew.set(sessionId, _ep);
+        }
       }
     }
 
@@ -219,6 +245,21 @@ class LunaExtensionHandler extends EventEmitter {
         return;
       }
       this.processedToolCalls.set(toolKey, now);
+
+      // v16.76-session-gate: tools de EFEITO so de sessao aprovada.
+      const _gate = require('./session-gate.cjs');
+      if (_gate.isEffectTool(data.tool) && !_gate.isApproved(sessionId)) {
+        _gate.askOwner(sessionId, data.tool);
+        console.log('[LunaExt] v16.76 GATE: ' + data.tool + ' recusado — sessao ' + sessionId + ' nao autorizada');
+        this.emit('tool_completed', { sessionId, tool: data.tool, params: data.params, result: { success: false, error: 'sessao nao autorizada' }, timestamp: Date.now() });
+        this._sendToSession(sessionId, {
+          type: 'tool_error',
+          tool: data.tool,
+          error: 'sessao nao autorizada a executar ' + data.tool + '. Peca ao owner: approveToolSession {"sessionId":"' + sessionId + '"}',
+          timestamp: Date.now()
+        });
+        return;
+      }
 
       // Periodic cleanup of old dedup entries
       if (this.processedToolCalls.size > 500) {

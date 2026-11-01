@@ -6,20 +6,14 @@
  */
 require('dotenv').config({ path: require('path').join(__dirname, '.env') });
 
-// v5.3-fix: KEEP-ALIVE — agent never dies unless Chrome is intentionally closed
+// v16.66-port-3458-single-owner: PM2 gerencia o ciclo de vida; erro fatal nunca vira processo zumbi.
 process.on('uncaughtException', (err) => {
-  console.error('[LUNA-KEEP-ALIVE] Uncaught Exception:', err.message);
-  console.error(err.stack);
+  console.error('[LUNA-FATAL] Uncaught Exception:', err.stack || err);
+  process.exit(1);
 });
-process.on('unhandledRejection', (reason, promise) => {
-  console.error('[LUNA-KEEP-ALIVE] Unhandled Rejection at:', promise, 'reason:', reason);
-});
-// Also catch SIGTERM/SIGINT to prevent accidental death
-process.on('SIGTERM', () => {
-  console.log('[LUNA-KEEP-ALIVE] SIGTERM received — ignoring, agent stays alive');
-});
-process.on('SIGINT', () => {
-  console.log('[LUNA-KEEP-ALIVE] SIGINT received — ignoring, agent stays alive');
+process.on('unhandledRejection', (reason) => {
+  console.error('[LUNA-FATAL] Unhandled Rejection:', reason);
+  process.exit(1);
 });
 
 const express = require('express');
@@ -428,12 +422,35 @@ app.get('/api/system/update/status', requireSystemAuth, async (req, res) => {
 });
 
 // SPA fallback — MUST be after all API routes
+// v16.98a-luna-web-catalog (owner 30/10): endpoint REAL do catalogo — o
+// orchestrator chamava esta rota e o catch-all do SPA respondia HTML 200,
+// gerando 'catalogo indisponivel: HTTP 200'. Formato: {ok, index, executable}.
+app.get('/api/luna-web-catalog', (req, res) => {
+  try {
+    const lt = require('./luna-tools.cjs');
+    const executable = Object.keys(lt).filter(k => typeof lt[k] === 'function' && k !== 'listTools' && k !== 'toolInfo');
+    const _NL = String.fromCharCode(10);
+    const index = 'Luna Web Catalog - ' + executable.length + ' tools executaveis:' + _NL + executable.join(_NL);
+    res.json({ ok: true, index, executable });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: String(e && e.message ? e.message : e) });
+  }
+});
 app.get('*', (req, res) => {
   res.sendFile(path.join(STATIC_DIR, 'index.html'));
 });
 
-server.listen(PORT, () => {
-  console.log(`🌙 Luna Web rodando em http://localhost:${PORT}`);
+// v16.66-port-3458-single-owner: shutdown limpo + retry de listen + fail-fast sem falso online.
+const LISTEN_MAX_RETRIES = 1; // uma recuperacao real; conflito persistente = falha explicita
+let listenRetries = 0;
+let listenRetryTimer = null;
+let shuttingDown = false;
+
+function onLunaListening() {
+  listenRetries = 0;
+  // PM2 wait_ready: online somente depois do bind real da porta.
+  if (typeof process.send === 'function') process.send('ready');
+  console.log(`🌙 Luna Web rodando em http://localhost:${PORT} (pid=${process.pid})`);
   console.log(`   luna-dir: ${LUNA_DIR}`);
   console.log(`   runtime:  ${RUNTIME_PATH}`);
   console.log('');
@@ -448,6 +465,81 @@ server.listen(PORT, () => {
   console.log('   Frontend:');
   console.log('   - Serves luna-web/dist/ (SPA fallback)');
   console.log('');
+}
+
+function gracefulLunaShutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  if (listenRetryTimer) clearTimeout(listenRetryTimer);
+  console.log(`[LUNA-SHUTDOWN] ${signal} recebido — fechando porta ${PORT} (pid=${process.pid})`);
+  const forceTimer = setTimeout(() => {
+    try { server.closeAllConnections(); } catch {}
+    process.exit(0);
+  }, 5000);
+  forceTimer.unref();
+  try {
+    server.close(() => {
+      clearTimeout(forceTimer);
+      process.exit(0);
+    });
+    try { server.closeIdleConnections(); } catch {}
+  } catch {
+    clearTimeout(forceTimer);
+    process.exit(0);
+  }
+}
+process.on('SIGTERM', () => gracefulLunaShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulLunaShutdown('SIGINT'));
+process.on('message', (msg) => {
+  if (msg === 'shutdown' || (msg && msg.type === 'shutdown')) {
+    gracefulLunaShutdown('PM2 shutdown message');
+  }
 });
+
+// v16.71-pm2-graceful-lifecycle: PM2 encerra o antigo; o novo nunca mata o ocupante.
+server.on('error', (err) => {
+  if (shuttingDown) return;
+  if (err.code === 'EADDRINUSE') {
+    console.error(`[LUNA-LISTEN] Porta ${PORT} ocupada — v16.83 polar-a-porta: aguardando liberar (ate 60s).`);
+    let _polarTries = 0;
+    let _polarKilled = false; // v16.107
+    const _polar = setInterval(() => {
+      _polarTries++;
+      const _probe = require('net').createConnection({ port: PORT, host: '127.0.0.1' });
+      _probe.once('connect', () => { _probe.end(); });
+      _probe.once('error', () => {
+        clearInterval(_polar);
+        console.log('[LUNA-LISTEN] v16.83: porta liberada — subindo.');
+        server.listen(PORT, onLunaListening);
+      });
+      // v16.107-polar-kill (owner 30/10): ocupante nao morreu sozinho —
+      // decreto owner: resolve sozinho. taskkill na porta e espera mais.
+      if (_polarTries === 99999 && !_polarKilled /* v16.114: kill OFF — estava matando kernel saudavel (fila de spawns) */) {
+        _polarKilled = true;
+        try {
+          const cp = require('child_process');
+          cp.exec('netstat -ano | findstr :' + PORT + ' | findstr LISTENING', (e, out) => {
+            const parts = String(out || ' ').trim().split(' ');
+            const pid = parts[parts.length - 1] || '';
+            if (pid && !isNaN(Number(pid)) && Number(pid) > 0) {
+              console.error('[LUNA-LISTEN] v16.107: ocupante teimoso — taskkill /PID ' + pid + ' /T /F');
+              cp.exec('taskkill /PID ' + pid + ' /T /F', () => {});
+            }
+          });
+        } catch (e) {}
+      }
+      if (_polarTries > 33) {
+        clearInterval(_polar);
+        console.error('[LUNA-LISTEN] v16.83+107: porta ocupada apos kill+100s — saida explicita.');
+        process.exit(1);
+      }
+    }, 3000);
+    return;
+  }
+  console.error('[LUNA-LISTEN] Erro fatal no servidor:', err.stack || err);
+  process.exit(1);
+});
+
+server.listen(PORT, onLunaListening);
 
 module.exports = { app };

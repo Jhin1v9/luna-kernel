@@ -25,6 +25,7 @@ const http = require('http');
 const lunaConfig = require('./config/luna-config');
 const workspaceNexoTools = require('./workspace-nexo-tools.cjs');
 const whatsappTools = require('./whatsapp-tools.cjs');
+const screenTools = require('./screen-tools.cjs'); // v16.72-printscreen
 const voiceCallTools = require('./voice-call-tools.cjs');
 const providerTools = require('./dashboard-providers-tools.cjs');
 const callResponseTools = require('./call-response-tools.cjs');
@@ -715,7 +716,7 @@ function searchFiles(pattern, opts = {}) {
       results: shown,
       truncated: lines.length > shown.length,
       // v13.0 (F2.2): unified readable text — primary feedback channel
-      text: `Encontrados ${lines.length} resultado(s) para "${pattern}" em ${cwd}:\n${shown.join('\n')}${lines.length > shown.length ? `\n... +${lines.length - shown.length} (truncado)` : ''}`,
+      text: `📋 (v16.145: formato caminho:linha:conteudo — copie o conteudo EXATO da linha como old do replaceInFile, SEM o prefixo) Encontrados ${lines.length} resultado(s) para "${pattern}" em ${cwd}:\n${shown.join('\n')}${lines.length > shown.length ? `\n... +${lines.length - shown.length} (truncado)` : ''}`,
     });
   } catch (e) {
     return err(e.message);
@@ -2492,7 +2493,7 @@ async function dashboardGetWhatsAppHistory(params) {
       const q = `%${String(params.chatId).replace(/[%_]/g, '')}%`;
       rows = await lunaDbQuery(
         `SELECT direction, sender, body, author_name, created_at, metadata->>'chat_id' AS chat_id
-         FROM messages WHERE channel='whatsapp' AND (metadata->>'chat_id' ILIKE $1 OR sender ILIKE $1)
+         FROM messages WHERE channel='whatsapp' AND (metadata->>'chat_id' ILIKE $1 OR sender ILIKE $1 OR author_name ILIKE $1) -- v16.117: busca por nome do autor
          ORDER BY created_at DESC LIMIT $2`, [q, limit]);
     } else {
       rows = await lunaDbQuery(
@@ -3238,7 +3239,11 @@ module.exports = {
   ...workspaceNexoTools,
   // WhatsApp — diretório, envio por nome/jid e onboarding (2026-10-14)
   ...whatsappTools,
+  // v16.72-printscreen
+  ...screenTools,
   // Painel — configuração da roda de providers (2026-10-14)
   ...providerTools,
   ...callResponseTools,
+  // v16.76: aprovacao de sessao pro gate de tools de efeito — 2026-10-28
+  ...require('./session-gate.cjs').sessionGateTools,
 };

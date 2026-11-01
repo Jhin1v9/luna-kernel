@@ -174,6 +174,7 @@ const EXTRA_DASHBOARD_TOOLS = {
     { name: 'whatsappGroupMembers', desc: 'Lista os membros de um grupo.', params: ['group'] },
     { name: 'whatsappSendMessage', desc: 'Envia msg pra NOME, jid ou número — grupo incluído. FLUXO: listar → escolher → enviar.', params: ['to', 'message'] },
     { name: 'whatsappClearQueue', desc: 'Fila outbound: SEM params = LISTA pendentes (id+chat+previa, nao apaga). modo:"uma"+id apaga uma; modo:"chat"+chat apaga de um chat; modo:"todas" ZERA tudo. Sempre mostra o que apagou.', params: ['modo?', 'id?', 'chat?'] }, // v16.50-clear-queue-v2
+    { name: 'printScreen', desc: '📸 Captura a TELA (Windows), copia a imagem pro clipboard e cola no chat pra analise visual — use em auto-diagnostico (quota esgotada, telas de erro, WA desconectado). Depois do print, LEIA a imagem.', params: ['modo?', 'alvo?'] }, // v16.72-printscreen
     { name: 'whatsappAllowContact', desc: 'PROTOCOLO NOVO CONTATO: add nome/número na allowlist + diretório (decree owner).', params: ['name', 'phone?', 'note?'] },
     { name: 'voiceCallPlace', desc: 'INICIA ligacao de voz p/ contato verificado; transcricao volta no chat de origem.', params: ['to', 'assunto', 'reply_chat?'] },
     { name: 'voiceCallEnd', desc: 'ENCERRA a chamada de voz ativa; operador desliga junto.', params: [] },
@@ -352,7 +353,30 @@ function buildToolIndex() {
 }
 
 function _fmtIndexList(tools) {
-  return tools.map((t) => `- ${t.name} (${t.cat}) — ${t.desc}`).join('\n');
+  // v16.65-list-tools-v2: params + demo JSON em cada item do índice.
+  return tools.map((t) => {
+    let demo = t.ex;
+    if (!demo) {
+      demo = {};
+      const rawParams = String(t.params || '').split(',').map((s) => s.trim()).filter(Boolean);
+      for (const raw of rawParams) {
+        const name = raw
+          .replace(/\s*\(.*$/, '')
+          .replace(/\s*\|.*$/, '')
+          .replace(/\?$/, '')
+          .trim();
+        if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)) continue;
+        demo[name] = /id$/i.test(name)
+          ? 'ID_DO_REGISTRO'
+          : /amount|value|total|limit|lines|quorum/i.test(name)
+            ? 100
+            : /^(unreadOnly|dryRun)$/i.test(name)
+              ? true
+              : 'valor';
+      }
+    }
+    return `- ${t.name} (${t.cat}) — ${t.desc}\n  params: ${t.params || '{}'}\n  demo: ${fmtExample(t.name, demo)}`;
+  }).join('\n');
 }
 
 /** Meta-tool: lista as tools (filtrável). Mesmo formato de retorno das tools. */
@@ -366,7 +390,13 @@ function listTools(params = {}) {
     return { success: false, error: `nenhuma tool encontrada${busca ? ` pra busca "${params.busca}"` : ''}${categoria ? ` na categoria "${params.categoria}"` : ''}` };
   }
   const header = out.length === ALL_TOOLS.length
-    ? `${out.length} tools disponíveis (índice completo — use toolInfo {"name": "..."} pra docs de qualquer uma):`
+    ? [
+        'VOCÊ TEM ' + out.length + ' FERRAMENTAS E TODAS FUNCIONAM (decreto v16.135).',
+        'Se não souber qual usar: chame {"tool":"listTools","params":{}} PRIMEIRO.',
+        'PROIBIDO dizer "não tenho tools" — você TEM. Dúvida = listTools.',
+        'Respostas CURTAS. Nada de texto longo nem JSON cru no chat (vira tool falsa e quebra o pipeline). Material interno (resumo/classificação) NUNCA vai pra chat de cliente.',
+        out.length + ' tools disponíveis (índice completo — use toolInfo {"name": "..."} pra docs de qualquer uma):',
+      ].join(String.fromCharCode(10))
     : `${out.length} tool(s) encontrada(s):`;
   return { success: true, stdout: `${header}\n${_fmtIndexList(out)}` };
 }

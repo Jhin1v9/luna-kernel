@@ -180,13 +180,21 @@ function invalidatePromptCache() {
 // v7.2: formato neutro [TOOL RESULT] — nada de XML, coerente com o
 // protocolo [[action]] que o modelo emite. (XML no RESULTADO confundia o
 // modelo: ele imitava as tags no OUTPUT.)
-const DEFAULT_TOOL_RESULT_PROMPT = `[TOOL RESULT]
-{
-  "status": "{{successCount}}/{{totalCount}}",
-  "tool": "{{toolsUsed}}",
-  "result": "{{outputText}}"
-}
-[/TOOL RESULT]`;
+// v16.63-tool-result (owner 27/10): prompt FOCADO em tool — sem rotulo de chat,
+// sem ROTEAMENTO. O kernel organiza o que ja tem (tool, status, resultado)
+// e o LLM entende na hora qual e a proxima acao.
+const DEFAULT_TOOL_RESULT_PROMPT = `RESULTADO DA TOOL — use isto para a PROXIMA acao:
+- tool: {{toolsUsed}}
+- status: {{successCount}}/{{totalCount}}
+- resultado:
+{{outputText}}
+
+Proximo passo:
+- Tarefa CONCLUIDA? Responda ao usuario (code block json com whatsappSendMessage) + isgen:false / done:true.
+- Precisa de mais dados? Proxima tool em code block json + isgen:false / done:false.
+- NAO sabe qual tool usar? {"tool":"listTools","params":{}} primeiro pra ver o indice oficial.
+- Erro? Leia o erro, corrija os params e tente de novo — nunca finja.`;
+
 
 // v7.2: mini-reminder alinhado com o protocolo oficial — [[action]] /
 // [[response]] / code block JSON. O texto antigo ensinava <luna_tool_call>,
@@ -2627,8 +2635,31 @@ class LunaSoul extends EventEmitter {
     // loop of the cancelled turn keeps writing to the Kimi input CONCURRENTLY
     // with the new turn's stream (the "messages fighting in the input" bug).
     if (!this._turnSeqByUser) this._turnSeqByUser = new Map();
-    const myTurnSeq = (this._turnSeqByUser.get(userId) || 0) + 1;
+          // v16.77-gate-reply: "sim/nao" do owner p/ pergunta do GATE e consumido
+      // PELO KERNEL aqui na entrada — nunca chega ao modelo nem ao historico.
+      try {
+        const _gate77 = require('./session-gate.cjs');
+        const _r77 = _gate77.handleOwnerReply(input);
+        if (_r77 && _r77.handled) {
+          console.log('[LUNA-SOUL] v16.77 gate-reply consumido: ' + _r77.acao + ' sessao=' + _r77.sessionId);
+          return;
+        }
+      } catch (e) { /* gate offline: fluxo normal */ }
+      const myTurnSeq = (this._turnSeqByUser.get(userId) || 0) + 1;
     this._turnSeqByUser.set(userId, myTurnSeq);
+    // v16.141 New Turn Reset (decreto owner 31/10): msg ingerida = turno novo = estado zerado.
+    // O estado de stream do turno anterior (extensao: isStreaming/thinking stale) travava o
+    // turno seguinte (thinking congelado, watchdog apostando, detectUiState forçando).
+    // Guarda do v12.0 intacta: resultados orfaos do turno velho sao descartados pelo turn-seq,
+    // nunca misturados no novo. Fase 2: implementar resetUserStreamState no bridge/extensao.
+    try {
+      const _b141 = this.kimiBridge;
+      if (_b141 && typeof _b141.stopUserStreams === 'function') { _b141.stopUserStreams(userId); }
+      if (_b141 && typeof _b141.resetUserStreamState === 'function') { _b141.resetUserStreamState(userId); }
+      const _h141 = (global.__lunaApp && global.__lunaApp.locals && global.__lunaApp.locals.extensionHandler) || null;
+      if (_h141 && typeof _h141.resetSessionState === 'function') { _h141.resetSessionState(userId); }
+      console.log('[LUNA-SOUL] v16.141: new-turn reset pedido para user ' + userId + ' (turn ' + myTurnSeq + ')');
+    } catch (e141) { console.warn('[LUNA-SOUL] v16.141: reset falhou (nao-fatal): ' + (e141 && e141.message ? e141.message : e141)); }
 
     // Store user message unless this is a resend after compaction (the user event
     // was already persisted on the original turn).
@@ -2875,6 +2906,14 @@ class LunaSoul extends EventEmitter {
           // v14.4-fix: se a extensao vai injetar o tool-result na pagina, a ponte so observa
           const _skipSubmitOnce = options.__skipBridgeSubmit === true;
           if (_skipSubmitOnce) options = { ...options, __skipBridgeSubmit: false };
+                    // v16.116: loopContext NUNCA undefined no stream — rebuild defensivo (crash-killer)
+          if (!loopContext || typeof loopContext.prompt !== "string") {
+            console.error("[LUNA-SOUL] v16.116: loopContext invalido antes do stream — rebuild defensivo");
+            loopContext = await this._buildContext(sessionId, loopInput || "", { ...options, isFirstMessage: false });
+            if (!loopContext || typeof loopContext.prompt !== "string") {
+              throw new Error("v16.116: loopContext invalido apos rebuild — erro honesto, sem morte silenciosa");
+            }
+          }
           const stream = this.kimiBridge.sendMessageStream(userId, loopContext.prompt, { mode, files: options.files, newChat: forceNewChat, isAutoContinue: safety > 1, skipSubmit: _skipSubmitOnce }, provider);
 
           for await (const event of stream) {
@@ -3058,6 +3097,7 @@ class LunaSoul extends EventEmitter {
               domActionResults.push(domResult);
               // TRACE: log tool execution start
               console.log(`[TRACE][TOOL_STARTED] time=${Date.now()} tool=${parsedAction.tool} sessionId=${sessionId} toolInstanceId=${toolInstanceId}`);
+              try { this._toolCardStart(parsedAction.tool, parsedAction.params, toolInstanceId); } catch (e) {} // v16.100
 
               // v10.13: Fire-and-forget execution — push results to eventBus
               const actionPromise = this._executeActionAsync(parsedAction, sessionId, options, toolHash, toolInstanceId, kimiResult, kimiImages, event.source || 'dom_mirror', eventBus, domResult);
@@ -3122,6 +3162,7 @@ class LunaSoul extends EventEmitter {
                 domActionResults.push(domResult);
 
                 console.log(`[TRACE][TOOL_STARTED] time=${Date.now()} tool=${parsedAction.tool} sessionId=${sessionId} toolInstanceId=${toolInstanceId} source=delimited_protocol`);
+                try { this._toolCardStart(parsedAction.tool, parsedAction.params, toolInstanceId); } catch (e) {} // v16.100
 
                 // Execute tool
                 const actionPromise = this._executeActionAsync(parsedAction, sessionId, options, toolHash, toolInstanceId, '', [], 'delimited_protocol', eventBus, domResult);
@@ -3251,6 +3292,18 @@ class LunaSoul extends EventEmitter {
             yield ev;
           }
           console.log(`[LUNA] All ${domActionPromises.length} background action(s) completed.`);
+          // v16.139: caminho NORMAL tambem devolve resultado pra Kimi.
+          // Antes so cancel/crash injetavam — turno normal morria com o resultado
+          // so no frontend. Agora: injeta pela extensao (rota unica v14.4) + log.
+          if (domActionResults.length > 0) {
+            let _out = '';
+            for (const _dar of domActionResults) { _out += '\n▸ id=' + (_dar.toolInstanceId || 'n/d') + ' | ' + _dar.tool + ' | params=' + JSON.stringify(_dar.params || (_dar.action && _dar.action.params) || {}) + '\n' + this._formatToolFeedbackBlock(_dar); } // v16.142-lote
+            const _tools = domActionResults.map(d => d.tool).join(', ');
+            const _ok = domActionResults.filter(d => d.result && d.result.success).length;
+            const _prompt = buildToolResultPrompt({ toolsUsed: _tools, successCount: String(_ok), totalCount: String(domActionResults.length), outputText: _out });
+            const _inj = this._sendToolResultViaExtension(_prompt);
+            console.log('[LUNA-SOUL] v16.139: caminho normal — ' + _inj + ' resultado(s) injetado(s) pra Kimi via extensao | tools: ' + _tools + ' (' + _ok + '/' + domActionResults.length + ' ok)');
+          }
         }
 
       } catch (err) {
@@ -3268,7 +3321,7 @@ class LunaSoul extends EventEmitter {
           if (domActionResults.length > 0) {
             log.info(`[LunaSoul] Stream cancelled but ${domActionResults.length} DOM action(s) pending — sending results back to Kimi.`);
             // Build result message from pending actions and continue loop
-            let outputText = '';
+            let outputText = '📦 FILA: ' + domActionResults.length + ' resultado(s) neste prompt (v16.142-lote)\n\n'; // v16.142-lote: header
             for (const dar of domActionResults) {
               const innerResult = dar.result?.result;
               let stdout = this._serializeToolResultForFeedback(innerResult); // v13.0 (F2.1)
@@ -3279,7 +3332,7 @@ class LunaSoul extends EventEmitter {
               const reason = innerResult?.reason;
               const suggestion = innerResult?.suggestion;
               if (!stdout && !msg && !error) stdout = '[Resultado não possui saída legível]';
-              outputText += this._formatToolFeedbackBlock(dar);
+              outputText += '\n▸ id=' + (dar.toolInstanceId || 'n/d') + ' | ' + dar.tool + ' | params=' + JSON.stringify(dar.params || (dar.action && dar.action.params) || {}) + '\n' + this._formatToolFeedbackBlock(dar); // v16.142-lote
             }
             // v13.0 (owner directive 2026-08-13): NO char cap — full output.
             const toolsUsed = domActionResults.map(d => d.tool).join(', ');
@@ -3371,6 +3424,7 @@ class LunaSoul extends EventEmitter {
         }
 
         console.error(`[LUNA-SOUL] Stream error: ${err.message} (provider=${options.provider || defaultProvider()})`);
+        console.error("[LUNA-SOUL] v16.104-stream-stack: " + (err && err.stack ? err.stack : String(err))); // v16.104
         // v14.0: Clear watchdog timer on error
         if (watchdogTimer) {
           clearInterval(watchdogTimer);
@@ -3494,7 +3548,61 @@ class LunaSoul extends EventEmitter {
       const allCached = domActionResults.length > 0 && domActionResults.every(r => r.cached === true);
 
       // v10.16-fix: CHAT/DONE puro nunca deve auto-continuar — entrega imediata ao frontend
-      const isPureChat = (parsed.mode === 'CHAT' || parsed.mode === 'DONE') && (domActionResults.length === 0 || allCached);
+      // v16.137-canal-tool (decreto owner 31/10): tool JSON INLINE no texto
+    // domActionResults so ve o que extensao/DOM detectou; JSON solto ficava invisivel
+    // e isPureChat relava o texto cru pro Zap, matando o loop. Aqui: detecta, executa,
+    // resultado volta pra Kimi pela perna de feedback (v16.138). Sem isPureChat prematuro.
+    var _inlineCount = 0;
+    try {
+      const _objs = (typeof extractBalancedJsonObjects === 'function') ? extractBalancedJsonObjects(String(fullResponse || '')) : [];
+      for (const _o of _objs) {
+        const _m = _o.match(/"tool"\s*:\s*"([^"]+)"/);
+        if (!_m) continue;
+        const _pm = _o.match(/"params"\s*:\s*(\{[\s\S]*\})/);
+        let _params = {};
+        try { _params = _pm ? JSON.parse(_pm[1]) : {}; } catch (e) {}
+        _inlineCount++;
+        const _tool = _m[1];
+        // v16.142a-dedup-inline: se o caminho domAction JA executou essa tool neste
+        // turno, o inline CEDE (era a mesma acao vista por dois olhos = resultado duplicado).
+        const _jaFoi = domActionResults.some(function (d) { return d && String(d.tool) === _tool; });
+        if (_jaFoi) { console.log('[LUNA-SOUL] v16.142a: tool inline "' + _tool + '" ja processada via domAction este turno — skip'); continue; }
+        console.log('[LUNA-SOUL] v16.137: tool inline detectada: ' + _tool + ' — executando');
+        Promise.resolve(lunaTools.execute(_tool, _params, { sessionId: sessionId })).then(function (_res) {
+          const _txt = (typeof _res === 'string') ? _res : JSON.stringify(_res);
+          console.log('[LUNA-SOUL] v16.137: resultado de ' + _tool + ' (' + _txt.length + ' chars) — devolvendo pra Kimi');
+          try { h._sendToSession(sessionId, { type: 'tool_result', result: _txt, text: _txt, source: 'luna-soul-inline-tool', id: 'tr-inline-' + Date.now() }); } catch (e) {}
+        }).catch(function (e) {
+          console.error('[LUNA-SOUL] v16.137: exec inline de ' + _tool + ' falhou: ' + (e && e.message ? e.message : e));
+        });
+      }
+    } catch (e) { console.error('[LUNA-SOUL] v16.137: scanner inline erro: ' + (e && e.message ? e.message : e)); }
+
+    const isPureChat = _inlineCount === 0 && (parsed.mode === 'CHAT' || parsed.mode === 'DONE') && (domActionResults.length === 0 || allCached);
+      // v16.78-lite LUZ: marca no log qual caminho respondeu (so loga, nao muda nada)
+      if (isPureChat) {
+        console.log('[LUNA-RELAY] caminho=CONVERSA | chars=' + String(fullResponse || '').length + ' | session=' + sessionId);
+      }
+
+      // v16.143-dual-delivery (decreto owner 01/11): prosa VAI pro Zap MESMO com
+      // tools no turno. Stripa os JSONs de tool do texto, relaya o resto e deixa
+      // as execucoes async (v16.137) devolverem os resultados pro Kimi em paralelo.
+      // Nao é OU conversa OU tool — é AMBOS.
+      // v16.143b: dual delivery TAMBEM em turnos domAction (feedback deles ja e acoplado)
+      if ((_inlineCount > 0 || domActionResults.length > 0) && fullResponse) {
+        let _clean = String(fullResponse);
+        try {
+          for (const _o of extractBalancedJsonObjects(_clean)) {
+            if (/:"tool"\s*:/.test(_o) || /"tool"\s*:/.test(_o)) { _clean = _clean.split(_o).join('[tool executada — resultado a caminho]'); }
+          }
+          _clean = _clean.split('\n').filter(function (l) { return !/^\s*(isgen|done)\s*:/i.test(l); }).join('\n').trim();
+        } catch (e) {}
+        if (_clean && _clean.replace(/\[tool executada[^\]]*\]/g, '').trim()) {
+          console.log('[LUNA-RELAY] caminho=CONVERSA+TOOL | chars=' + _clean.length + ' | tools=' + _inlineCount + ' | session=' + sessionId);
+          yield { type: 'done', result: { success: true, mode: 'CHAT', response: _clean, sessionId }, sessionId };
+          return;
+        }
+      }
 
       // v3.4: Auto-healing — detect incomplete responses and auto-continue
       // v10.16-fix: Só aplicar em ACTION/PLAN; CHAT/DONE sempre entregar direto
@@ -3511,17 +3619,41 @@ class LunaSoul extends EventEmitter {
       // de 3x no turno significa que o modelo não está progredindo (feedback não
       // entendido, ou tentativa repetida por erro). Em vez de girar para sempre,
       // encerramos o turno com uma resposta honesta para o usuário.
+      let cbNag = ''; // v16.93-cbnag-tdz: declarado ANTES do breaker (fix TDZ do v16.88)
       if (parsed.mode === 'ACTION' || parsed.mode === 'SCRIPT') {
         const cbKey = parsed.mode === 'SCRIPT'
           ? 'script:' + String(parsed.script || '')
           : (parsed.tool || '?') + ':' + JSON.stringify(parsed.params || {});
-        const cbCount = (emittedToolCalls.get(cbKey) || 0) + 1;
-        emittedToolCalls.set(cbKey, cbCount);
-        if (cbCount > 3) {
+// v16.148: so conta EXECUCAO REAL — tentativa que morreu no schema
+        // (nunca executou) nao e 'try'. Sem isso, 2 falhas de schema viravam
+        // 'voce ja tentou 2x' e o modelo desistia de tool que nunca rodou.
+        const _execReal = (domActionResults || []).some(function (d) { return d && String(d.tool) === String(parsed.mode === 'SCRIPT' ? 'executeScript' : (parsed.tool || '?')); });
+        const cbCount = _execReal ? (emittedToolCalls.get(cbKey) || 0) + 1 : (emittedToolCalls.get(cbKey) || 0); // v16.148
+        if (_execReal) emittedToolCalls.set(cbKey, cbCount);
+        // v16.89-tool-only-breaker (owner 29/10): a Luna driblava o v16.88
+        // mudando o param ('teste','teste2'...). Contador por NOME da tool,
+        // ignorando params: 4x a mesma tool no turno = repeticao real.
+        const _toolOnly = parsed.mode === 'SCRIPT' ? 'executeScript' : (parsed.tool || '?');
+        const _toCount = _execReal ? (emittedToolCalls.get('tool:' + _toolOnly) || 0) + 1 : (emittedToolCalls.get('tool:' + _toolOnly) || 0); // v16.148
+        if (_execReal) emittedToolCalls.set('tool:' + _toolOnly, _toCount);
+        if (cbCount > 3 || _toCount > 3) { // v16.89: tool-only conta tambem
           // v14.3-fix (owner 2026-10-19): circuit breaker NUNCA encerra o turno.
           // O owner decide quando parar — o loop continua.
           console.warn('[LUNA-SOUL] mesma chamada (' + (parsed.mode === 'SCRIPT' ? 'executeScript' : parsed.tool) + ') emitida ' + cbCount + 'x — continuando (decreto owner: sem breaker)');
         }
+          // v16.88-cb-nag (owner 29/10): em vez de so logar, ALIMENTA o modelo
+          // no proximo tool-result — insistir no identico nao e opcao.
+          let _cbErr = '';
+          try {
+            const _pr = (domActionResults && domActionResults.length) ? domActionResults[domActionResults.length - 1].result : null;
+            if (_pr) _cbErr = String(_pr.error || _pr.stderr || (_pr.success === false ? JSON.stringify(_pr).slice(0, 300) : '') || '').slice(0, 300);
+          } catch (e) {}
+          cbNag = '\n\n[BLOQUEIO DE REPETICAO — voce ja tentou a MESMA tool ' + Math.max(cbCount, _toCount) + 'x]\n' +
+            'MOTIVO DO ERRO (leia de verdade, ele esta na sua cara): >' + (_cbErr || 'desconhecido — veja o resultado anterior') + '\n' +
+            'REGRA DE OURO: repetir o identico NAO e opcao. Com as tools voce PODE fazer\n' +
+            'qualquer coisa — mude a abordagem: outra tool, outros params, outra ordem.\n' +
+            'Sem ideia? Execute {"tool":"listTools","params":{}} e veja TUDO que voce e capaz.\n' +
+            'Se for impossivel, responda o usuario com o que descobriu (done:true).';
       }
 
       // v13.0 (FIX-DUP): one logical tool call = ONE execution per turn. The
@@ -3614,7 +3746,7 @@ class LunaSoul extends EventEmitter {
             if (!stdout && !msg && !error) {
               stdout = '[Resultado não possui saída legível]';
             }
-              outputText += this._formatToolFeedbackBlock(dar);
+              outputText += '\n▸ id=' + (dar.toolInstanceId || 'n/d') + ' | ' + dar.tool + ' | params=' + JSON.stringify(dar.params || (dar.action && dar.action.params) || {}) + '\n' + this._formatToolFeedbackBlock(dar); // v16.142-lote
             if (dar.kimiResult) outputText += `\n--- sandbox (referência) ---\n${dar.kimiResult.slice(0, 500)}${dar.kimiResult.length > 500 ? '...' : ''}`;
           }
         }
@@ -3642,7 +3774,7 @@ class LunaSoul extends EventEmitter {
           toolsUsed,
           successCount: String(successCount),
           totalCount: String(totalCount),
-          outputText: `${outputText}${fixInstructions}`,
+          outputText: `${outputText}${fixInstructions}${cbNag}`,
         });
         // TRACE: log result created with payload size
         console.log(`[TRACE][RESULT_CREATED] time=${Date.now()} sessionId=${sessionId} toolsUsed=${toolsUsed} payloadSize=${loopInput.length} successCount=${successCount} totalCount=${totalCount}`);
@@ -3655,6 +3787,18 @@ class LunaSoul extends EventEmitter {
         }
         // TRACE: log result submit started (about to call sendMessageStream)
         console.log(`[TRACE][RESULT_SUBMIT_STARTED] time=${Date.now()} sessionId=${sessionId} promptSize=${loopContext.prompt.length}`);
+        // v16.74-printscreen-paste: se a tool foi printScreen, a imagem esta no
+        // clipboard — pede pro bridge colar no composer (imagem vira mensagem
+        // propria no chat, logo apos o texto do resultado).
+        if (String(toolsUsed || '') === 'printScreen' && this.bridge) {
+          try {
+            if (typeof this.bridge.pasteClipboardImage === 'function') {
+              await this.bridge.pasteClipboardImage();
+            } else {
+              console.log('[LUNA-SOUL] v16.74: bridge.pasteClipboardImage ainda nao existe — colagem pendente (patch do bridge)');
+            }
+          } catch (e) { console.log('[LUNA-SOUL] v16.74 paste falhou: ' + (e && e.message ? e.message : e)); }
+        }
         // v12.6-fix: DOM action results have been folded into loopInput; do not
         // carry them into the next iteration. Otherwise the next CHAT response is
         // treated as non-pure-chat (domActionResults.length > 0) and becomes
@@ -4113,6 +4257,100 @@ COMECE AGORA — primeira ferramenta (sem introdução, sem explicação):`;
    *   motivo: <só quando erro>
    * Sem verbosidade — o modelo vê o que executou, se funcionou e o que voltou.
    */
+  // v16.106-cardfix (owner 30/10): cards a prova de objetos + falha com
+  // contexto completo (params + erro real caçado em qualquer profundidade).
+  // Kernel-direct, notify_only: visibilidade pro owner, silencio pro modelo.
+  _toolCardSend(text) {
+    try {
+      const oc = process.env.LUNA_OWNER_CHAT;
+      if (!oc) return;
+      const wt = require('./whatsapp-tools.cjs');
+      Promise.resolve(wt.whatsappSendMessage({ to: oc, message: text })).catch(() => {});
+    } catch (e) {}
+  }
+
+  _toolCardStart(tool, params, instanceId) {
+    try {
+      if (tool === 'whatsappSendMessage') return;
+      const map = this._toolCards || (this._toolCards = new Map());
+      map.set(instanceId, Date.now());
+      const lp = this._toolCardLastParams || (this._toolCardLastParams = new Map());
+      lp.set(instanceId, params);
+      setTimeout(() => {
+        if (!map.has(instanceId)) return;
+        const ps = this._toolCardParams(params);
+        this._toolCardSend('⚙️ *executando*' + String.fromCharCode(10) + '▸ *tool:* ' + tool + (ps ? String.fromCharCode(10) + '▸ *params:*' + String.fromCharCode(10) + ps : '') + String.fromCharCode(10) + '⏳ rodando...');
+      }, 8000);
+    } catch (e) {}
+  }
+
+  // extracao profunda a prova de objetos: devolve SEMPRE string util
+  _toolCardPick(result) {
+    try {
+      if (result === null || result === undefined) return '';
+      if (typeof result === 'string') return result;
+      const seen = [];
+      let cur = result;
+      for (let d = 0; d < 4 && cur && typeof cur === 'object'; d++) {
+        if (seen.includes(cur)) break;
+        seen.push(cur);
+        if (typeof cur.stdout === 'string' && cur.stdout) return cur.stdout;
+        if (typeof cur.output === 'string' && cur.output) return cur.output;
+        if (typeof cur.text === 'string' && cur.text) return cur.text;
+        if (typeof cur.content === 'string' && cur.content) return cur.content;
+        if (typeof cur.message === 'string' && cur.message) return cur.message;
+        cur = cur.result;
+      }
+      try { return JSON.stringify(result).slice(0, 400); } catch (e) { return String(result).slice(0, 200); }
+    } catch (e) { return ''; }
+  }
+
+  _toolCardFinish(tool, result, instanceId) {
+    try {
+      if (tool === 'whatsappSendMessage') return;
+      const map = this._toolCards || new Map();
+      const t0 = map.get(instanceId) || Date.now();
+      map.delete(instanceId);
+      const ms = Date.now() - t0;
+      const NL2 = String.fromCharCode(10);
+      const ok = result && result.success !== false;
+      if (ok) {
+        const full = this._toolCardPick(result);
+        const pv = full.replace(/\s+/g, ' ').trim().slice(0, 120);
+        this._toolCardSend('✅ *' + tool + '* — ' + (ms / 1000).toFixed(1) + 's' + (pv ? NL2 + '▸ ' + pv : ''));
+        if (full.trim().length > 300) {
+          const body = full.trim().length > 4000 ? full.trim().slice(0, 4000) + NL2 + '... [+' + (full.trim().length - 4000) + ' chars — peça o completo pra Luna]' : full.trim();
+          this._toolCardSend('📋 *resultado completo — ' + tool + '* (' + full.trim().length + ' chars):' + NL2 + '```' + NL2 + body + NL2 + '```');
+        }
+      } else {
+        let err = '';
+        try {
+          let cur = result;
+          for (let d = 0; d < 4 && cur && !err; d++) {
+            const c = cur.error || cur.friendlyMessage || (cur.result && (cur.result.error || cur.result.friendlyMessage));
+            if (c) err = String(c);
+            cur = cur.result;
+          }
+          if (!err) err = this._toolCardPick(result).slice(0, 150) || 'falha sem mensagem';
+        } catch (e) { err = 'falha'; }
+        const ps = this._toolCardParams(this._toolCardLastParams ? this._toolCardLastParams.get(instanceId) : null);
+        this._toolCardLastParams && this._toolCardLastParams.delete(instanceId);
+        this._toolCardSend('❌ *' + tool + '*' + (ps ? NL2 + '▸ *tentou:*' + NL2 + ps : '') + NL2 + '▸ *erro:* ' + err.replace(/\s+/g, ' ').trim().slice(0, 200));
+      }
+    } catch (e) {}
+  }
+
+  _toolCardParams(params) {
+    try {
+      const p = params || {};
+      if (typeof p !== 'object') return String(p).slice(0, 80);
+      const keys = Object.keys(p).filter(k => p[k] !== undefined && p[k] !== null && p[k] !== '');
+      if (!keys.length) return '';
+      const lines = keys.slice(0, 5).map(k => '    ' + k + ': ' + String(p[k]).replace(/\s+/g, ' ').trim().slice(0, 60));
+      if (keys.length > 5) lines.push('    … +' + (keys.length - 5) + ' params');
+      return lines.join(String.fromCharCode(10));
+    } catch (e) { return ''; }
+  }
   _formatToolFeedbackBlock(dar) {
     const inner = dar.result?.result;
     const ok = dar.result?.success !== false;
@@ -4133,9 +4371,7 @@ COMECE AGORA — primeira ferramenta (sem introdução, sem explicação):`;
     }
     if (stderr && !body.includes(stderr)) out += `\nstderr: ${stderr}`;
     if (suggestion) out += `\nsugestão: ${suggestion}`;
-    // 2026-10-13 (decreto owner): TODO resultado de tool carrega o lembrete das
-    // meta-tools — o modelo nunca fica sem saber como re-olhar o próprio arsenal.
-    out += `\n💡 suas tools: listTools {} (índice) · toolInfo {"name": "NOME"} (docs) · brainSearch {"query": "..."} (memória da empresa)`;
+    // Resultado da tool termina no resultado real: nenhum rodape comercial/instrucional.
     return out;
   }
 
@@ -4858,15 +5094,53 @@ COMECE AGORA — primeira ferramenta (sem introdução, sem explicação):`;
       // protocolo e historico — reenviar templates cheios a cada turno era o "mesmo prompt gigante
       // toda hora" + custo de provider. Stateless (API pura) segue exatamente como estava.
       if (!isStatelessApi) {
-        // v16.58-history-slim (owner 26/10): so AGORA + ANTES DESSA com rotulos;
-        // o resto do historico vive na conversa da aba (ver ANTIGAS).
-        this._lastUserInputById = this._lastUserInputById || {};
-        const _prevUi = this._lastUserInputById[followUpUserId] || null;
-        const _labeledUi = (_prevUi ? 'ANTIGAS: mensagens anteriores estao na conversa acima.\nMENSAGEM ANTES DESSA: ' + _prevUi + '\n\n' : '') + 'MENSAGEM DE AGORA: ' + userInput;
-        this._lastUserInputById[followUpUserId] = userInput;
-        prompt = "[ROTEAMENTO — INEGOCIAVEL (v16.26-fix)]: toda resposta a um usuario vai pro CHAT de origem do cabecalho [chat: X | autor: Y] — o campo 'to' do whatsappSendMessage = EXATAMENTE o nome do chat X. NUNCA pro privado do autor Y. (Ex.: autor Enoque no chat 'Production' -> to='Production', nao 'Enoque'.) Prioridade MAIOR que qualquer padrao do historico.\\n\\n" + _labeledUi;
-        systemPrompt = isToolResult ? '[TOOL LOOP]' : '[FOLLOW UP]';
-        console.log(`[LUNA-PROMPT] kind=${isToolResult ? 'toolLoop' : 'followUp'}-light bytes=${Buffer.byteLength(prompt, 'utf8')}`);
+        // v16.69-clean-tool-result: tool result NAO carrega historico, roteamento ou instrucoes.
+        if (isToolResult) {
+          prompt = userInput;
+          systemPrompt = '[TOOL LOOP]';
+          console.log(`[LUNA-PROMPT] kind=toolLoop-clean bytes=${Buffer.byteLength(prompt, 'utf8')}`);
+        } else {
+          // v16.58-history-slim (owner 26/10): so AGORA + ANTES DESSA com rotulos;
+          // o resto do historico vive na conversa da aba (ver ANTIGAS).
+          this._lastUserInputById = this._lastUserInputById || {};
+          const _prevUi = this._lastUserInputById[followUpUserId] || null;
+          // v16.87-anti-snowball (owner 29/10): o capture da aba devolve o prompt
+          // INJETADO do turno anterior como "msg do usuario" (ele fica visivel
+          // na conversa) -> bola de neve. Se o input contem nosso marcador, o
+          // texto real vem DEPOIS do ultimo 'MENSAGEM DE AGORA:' e ANTES do
+          // proximo ciclo. Corta o resto.
+          if (!isToolResult && typeof userInput === 'string' && userInput.indexOf('MENSAGEM DE AGORA:') >= 0) {
+            const _asMarker = 'MENSAGEM DE AGORA:';
+            let _asNew = userInput.slice(userInput.lastIndexOf(_asMarker) + _asMarker.length);
+            const _asCut = _asNew.search(/\[(ROTEAMENTO|TOOL LOOP|OVERRIDE)|ANTIGAS:|MENSAGEM (DE AGORA|ANTES DESSA):/);
+            if (_asCut > 0) _asNew = _asNew.slice(0, _asCut);
+            _asNew = _asNew.trim();
+            if (_asNew && _asNew.length < userInput.length) {
+              console.log('[LUNA-SOUL] v16.87 anti-snowball: ' + userInput.length + ' -> ' + _asNew.length + ' chars');
+              userInput = _asNew;
+            }
+          }
+          const _labeledUi = (_prevUi ? 'ANTIGAS: mensagens anteriores estao na conversa acima.\nMENSAGEM ANTES DESSA: ' + _prevUi + '\n\n' : '') + 'MENSAGEM DE AGORA: ' + userInput;
+          this._lastUserInputById[followUpUserId] = userInput;
+        // v16.73-replay-guard-followup (owner 28/10): o MESMO userInput reprocessado
+        // nesta sessao em 10min = replay (porta CDP do followUp ficou sem guarda no
+        // v16.62 — as repeticoes do loop vinham daqui). Loga e sai: zero acao.
+        if (!isToolResult) {
+          const _c2 = require('crypto');
+          const _h2 = _c2.createHash('sha1').update(String(userInput || '')).digest('hex').slice(0, 16);
+          const _r2 = this._recentInputsBySession || new Map();
+          const _p2 = _r2.get(followUpUserId);
+          if (_p2 && _p2.hash === _h2 && (Date.now() - _p2.at) < 10 * 60 * 1000) {
+            console.log('[LUNA-SOUL] v16.73 replay-followup ignorado (mesmo input ha ' + Math.round((Date.now() - _p2.at) / 1000) + 's) sessao=' + followUpUserId);
+            return;
+          }
+          _r2.set(followUpUserId, { hash: _h2, at: Date.now() });
+          this._recentInputsBySession = _r2;
+        }
+          prompt = "[ROTEAMENTO — INEGOCIAVEL (v16.26-fix)]: toda resposta a um usuario vai pro CHAT de origem do cabecalho [chat: X | autor: Y] — o campo 'to' do whatsappSendMessage = EXATAMENTE o nome do chat X. NUNCA pro privado do autor Y. (Ex.: autor Enoque no chat 'Production' -> to='Production', nao 'Enoque'.) Prioridade MAIOR que qualquer padrao do historico. MODO CONVERSA (v16.96-fix): voce JA ESTA no chat X de origem desta msg. Resposta para ESTE MESMO chat = NAO use whatsappSendMessage; ESCREVA LIVREMENTE — a entrega ao chat de origem e AUTOMATICA. Use whatsappSendMessage SOMENTE para enviar a OUTRO chat. PROIBIDO usar tool para responder o proprio chat de origem.\\n\\n" + _labeledUi;
+          systemPrompt = '[FOLLOW UP]';
+          console.log(`[LUNA-PROMPT] kind=followUp-light bytes=${Buffer.byteLength(prompt, 'utf8')}`);
+        }
       }
 
       if (statelessHeader) {
@@ -4923,13 +5197,23 @@ COMECE AGORA — primeira ferramenta (sem introdução, sem explicação):`;
   _serializeToolResultForFeedback(innerResult) {
     if (innerResult === null || innerResult === undefined) return '';
     if (typeof innerResult !== 'object') return String(innerResult);
-    const direct = innerResult.stdout || innerResult.output || innerResult.text || innerResult.content;
+    // v16.97-resultado-limpo (owner 30/10): stdout/stderr ROTULADOS e
+    // COMPLETOS (decreto: zero limite). Antes: so stdout colado sem rotulo,
+    // stderr perdido, e whitelist SAFE_KEYS que descartava campos.
+    const _so = innerResult.stdout || innerResult.output || '';
+    const _se = innerResult.stderr || '';
+    if (_so || _se) {
+      let _blk = '';
+      if (_so) _blk += 'stdout:' + String.fromCharCode(10) + String(_so);
+      if (_se) _blk += (_so ? String.fromCharCode(10) + String.fromCharCode(10) : '') + 'stderr:' + String.fromCharCode(10) + String(_se);
+      return _blk;
+    }
+    const direct = innerResult.text || innerResult.content;
     if (direct) return String(direct);
-    const SAFE_KEYS = ['cwd','branch','modified','untracked','added','deleted','files','entries','path','total','truncated','matches','results','count','success','error','data','message','friendlyMessage'];
     try {
       const hasContent = Object.keys(innerResult).some(k => innerResult[k] !== undefined && innerResult[k] !== null && innerResult[k] !== '');
       if (!hasContent) return '';
-      return JSON.stringify(innerResult, SAFE_KEYS, 2);
+      return JSON.stringify(innerResult, null, 2); // v16.97: sem whitelist — tudo
     } catch { return ''; }
   }
 
@@ -5151,6 +5435,7 @@ COMECE AGORA — primeira ferramenta (sem introdução, sem explicação):`;
 
       // TRACE: log tool finished with result details
       console.log(`[TRACE][TOOL_FINISHED] time=${Date.now()} tool=${parsedAction.tool} sessionId=${sessionId} toolInstanceId=${toolInstanceId} success=${actionResult?.success} resultSize=${JSON.stringify(actionResult || '').length}`);
+      try { this._toolCardFinish(parsedAction.tool, actionResult, toolInstanceId); } catch (e) {} // v16.100
 
       // Push completion events to eventBus
       eventBus.push({ type: 'action_end', toolInstanceId, tool: parsedAction.tool, result: actionResult, source, sessionId });
@@ -5173,6 +5458,22 @@ COMECE AGORA — primeira ferramenta (sem introdução, sem explicação):`;
   // nao estiver conectada AGORA, espera ela reconectar (ate 15s) — frontend
   // ja tem o dado; o provider vai ter tambem. Só depois de esgotado: fallback CDP.
   _sendToolResultViaExtension(text) {
+    // v16.147: dedup anti-redelivery — mesmo conteudo (hash) nao re-injeta.
+    // Cada retry/reconexao da extensao re-injetava o MESMO bloco (8x-10x na pagina).
+    try {
+      const _hkey = require('crypto').createHash('md5').update(String(text)).digest('hex');
+      if (!global.__lunaTrSent) global.__lunaTrSent = new Map();
+      const _prevSent = global.__lunaTrSent.get(_hkey);
+      if (_prevSent && Date.now() - _prevSent < 120000) {
+        console.log('[LUNA-SOUL] v16.147: resultado JA injetado (hash ' + _hkey.slice(0, 8) + ', ha ' + Math.round((Date.now() - _prevSent) / 1000) + 's) — skip redelivery');
+        return 1;
+      }
+      global.__lunaTrSent.set(_hkey, Date.now());
+      if (global.__lunaTrSent.size > 200) {
+        const _ks = Array.from(global.__lunaTrSent.entries()).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 100);
+        global.__lunaTrSent = new Map(_ks);
+      }
+    } catch (e) {}
     const sleepSync = (ms) => {
       try {
         const sab = new Int32Array(new SharedArrayBuffer(4));
@@ -5218,7 +5519,15 @@ COMECE AGORA — primeira ferramenta (sem introdução, sem explicação):`;
         let sent = 0;
         for (const sid of sids) {
           try {
-            h._sendToSession(sid, { type: 'tool_result', result: text, text: text, source: 'luna-soul-feedback', id: 'tr-' + Date.now() + '-' + (++global.__lunaResultCounter || (global.__lunaResultCounter = 1)) });
+            // v16.138: perna de feedback endurecida — era falha muda; agora log + erro visivel
+            try {
+              const _fid = 'tr-' + Date.now() + '-' + (++global.__lunaResultCounter || (global.__lunaResultCounter = 1));
+              console.log('[LUNA-SOUL] v16.138: tool_result -> sessao ' + sid + ' (' + String(text).length + ' chars, ' + _fid + ')');
+              const _r = h._sendToSession(sid, { type: 'tool_result', result: text, text: text, source: 'luna-soul-feedback', id: _fid });
+              if (_r && typeof _r.catch === 'function') { _r.catch(function (e) { console.error('[LUNA-SOUL] v16.138: tool_result FALHOU sessao=' + sid + ' — ' + (e && e.message ? e.message : e)); }); }
+            } catch (e) {
+              console.error('[LUNA-SOUL] v16.138: tool_result throw sessao=' + sid + ' — ' + (e && e.message ? e.message : e));
+            }
             sent++;
           } catch (e) { /* sessao morreu entre a listagem e o envio — ignora */ }
         }
@@ -5616,6 +5925,9 @@ COMECE AGORA — primeira ferramenta (sem introdução, sem explicação):`;
               // v16.57 (owner 26/10): case faltava — a tool existia no modulo/catalogo/registry
               // mas o dispatcher do cerebro caiava no default 'Ferramenta desconhecida'.
               case 'whatsappClearQueue': return lunaTools.whatsappClearQueue(p);
+              // v16.76: aprovacao de sessao pro gate de tools de efeito
+              case 'approveToolSession': return lunaTools.approveToolSession(p);
+              case 'printScreen': return lunaTools.printScreen(p); // v16.72-printscreen
               case 'whatsappAllowContact': return lunaTools.whatsappAllowContact(p);
               case 'dashboardConfigProvider': return lunaTools.dashboardConfigProvider(p);
               case 'dashboardListProviders': return lunaTools.dashboardListProviders(p);
