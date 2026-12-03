@@ -100,6 +100,10 @@ lunaConfig.ensureDir(LUNA_TMP_DIR);
 const ENV_PATHS = [
   path.join(lunaConfig.NEXO_DIR, 'backend', '.env'),
   path.join(lunaConfig.NEXO_DIR, '.env'),
+  // v16.81-fix (2026-12-02): ENV PAI — o registry tambem le o .env raiz do kernel e o do dashboard,
+  // independente de onde o processo nasceu (bridge pm2, luna-server, etc.)
+  path.join(__dirname, '..', '..', '.env'),
+  path.join(__dirname, '..', '..', 'apps', 'dashboard', '.env'),
 ];
 for (const ENV_PATH of ENV_PATHS) {
   if (fs.existsSync(ENV_PATH)) {
@@ -1126,7 +1130,26 @@ function _classifyShellError(command, stderr, exitCode, killed, timeout) {
 
 function executeShell(command, opts = {}, onProgress) {
   return new Promise((resolve) => {
-    // v10.36-fix: Use the user's workspace as default cwd instead of the
+    // v16.80-fix (2026-12-02): normalizar entrada — aceitar {command, cwd, timeout} nativo da tool-call
+    if (command && typeof command === 'object' && !Array.isArray(command)) {
+      const p = command;
+      command = typeof p.command === 'string' ? p.command : (typeof p.cmd === 'string' ? p.cmd : '');
+      opts = { ...p }; delete opts.command; delete opts.cmd;
+    }
+    // v16.80-fix: argv estilo CLI (["bash","-c","x"]) → juntar numa string unica
+    if (Array.isArray(command)) {
+      command = command.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ');
+    }
+    command = String(command || '').trim();
+    // v16.80-fix: anti shell interativo — shell puro sem args travava ate o timeout e derrubava a ponte com 502
+    if (/^(?:(?:[a-zA-Z]:)?[\\/].+[\\/])?(?:bash(?:.exe)?|sh|zsh|cmd(?:.exe)?|powershell(?:.exe)?|pwsh|git-bash(?:.exe)?)$/i.test(command)) {
+      return resolve({ success: false, command, stdout: '', stderr: '', exitCode: 126,
+        error: 'Recusado: shell interativo sem comando. Passe o comando completo numa string, ex.: {command: "ls -la"}' });
+    }
+    if (!command) {
+      return resolve({ success: false, command: '', stdout: '', stderr: '', exitCode: 126,
+        error: 'Recusado: comando vazio. Passe {command: "..."}.' });
+    }    // v10.36-fix: Use the user's workspace as default cwd instead of the
     // luna-server process directory. Paths in commands remain absolute/relative
     // as written by the model.
     const cwd = opts.cwd ? resolvePath(opts.cwd) : (lunaConfig.PATHS.workspaceBase || process.cwd());
@@ -2016,7 +2039,8 @@ async function dashboardListPayments(params) {
   if (!result_data.success) return result_data;
   const data = result_data.data;
   const items = data.payments || data || [];
-  const lines = items.map(p => `- ${p.status === 'received' ? '✅' : '⏳'} €${p.amount} — ${p.description} (${p.from || '?'})`).join('\n');
+  const fmtVal = p => { const t = p.totalAmount || {}; const cur = t.currency || (p.equivalentEUR && p.equivalentEUR.currency) || 'EUR'; let v = (t.value !== undefined && t.value !== null) ? t.value : ((p.equivalentEUR && p.equivalentEUR.value != null) ? p.equivalentEUR.value : (p.amount !== undefined ? p.amount : null)); return v === null ? 'valor n/a' : (cur === 'EUR' ? '€' : cur + ' ') + v; };
+  const lines = items.map(p => `- ${p.status === 'received' ? '✅' : '⏳'} ${fmtVal(p)} — ${p.description || '(sem descrição)'} (${p.from || '?'})`).join('\n');
   return ok({ stdout: `💰 ${items.length} pagamento(s):\n${lines || 'Nenhum pagamento.'}` });
 }
 
@@ -2085,7 +2109,8 @@ async function dashboardListExpenses(params) {
   if (!result_data.success) return result_data;
   const data = result_data.data;
   const items = data.expenses || data || [];
-  const lines = items.map(e => `- ${e.status === 'paid' ? '✅' : '⏳'} €${e.amount} — ${e.description} (${e.category || '?'})`).join('\n');
+  const fmtE = e => { const a = e.amount || {}; const cur = a.currency || 'EUR'; const v = (a.value !== undefined && a.value !== null) ? a.value : (typeof e.amount === 'number' ? e.amount : null); return v === null ? 'valor n/a' : (cur === 'EUR' ? '€' : cur + ' ') + v; };
+  const lines = items.map(e => `- ${e.status === 'paid' ? '✅' : '⏳'} ${fmtE(e)} — ${e.description || '(sem descrição)'} (${e.category || '?'})`).join('\n');
   return ok({ stdout: `📤 ${items.length} despesa(s):\n${lines || 'Nenhuma despesa.'}` });
 }
 
@@ -2185,8 +2210,10 @@ async function dashboardListCashHistory(params) {
   const result_data = await dashboardApi(`/cash-box/history?${query.toString()}`);
   if (!result_data.success) return result_data;
   const data = result_data.data;
-  const items = data.history || data.entries || data || [];
-  const lines = items.map(h => `- ${h.type === 'income' ? '📥' : '📤'} €${h.amount} — ${h.description}`).join('\n');
+  const raw = data.history || data.entries || data.items || (data.data && (data.data.history || data.data.entries || data.data)) || data;
+  const items = Array.isArray(raw) ? raw : [];
+  const fmtH = h => { const a = h.amount || {}; const cur = a.currency || 'EUR'; const v = (a.value !== undefined && a.value !== null) ? a.value : (typeof h.amount === 'number' ? h.amount : null); return v === null ? 'valor n/a' : (cur === 'EUR' ? '€' : cur + ' ') + v; };
+  const lines = items.map(h => `- ${h.type === 'income' ? '📥' : '📤'} ${fmtH(h)} — ${h.description || '(sem descrição)'}`).join('\n');
   return ok({ stdout: `💵 Histórico do caixa (${items.length} itens):\n${lines || 'Vazio.'}` });
 }
 
@@ -2491,10 +2518,17 @@ async function dashboardGetWhatsAppHistory(params) {
     let rows;
     if (params.chatId) {
       const q = `%${String(params.chatId).replace(/[%_]/g, '')}%`;
-      rows = await lunaDbQuery(
-        `SELECT direction, sender, body, author_name, created_at, metadata->>'chat_id' AS chat_id
-         FROM messages WHERE channel='whatsapp' AND (metadata->>'chat_id' ILIKE $1 OR sender ILIKE $1 OR author_name ILIKE $1) -- v16.117: busca por nome do autor
-         ORDER BY created_at DESC LIMIT $2`, [q, limit]);
+      // v16.154b: resolver identificador primeiro (numero → contato → nome). Sem isso,
+      // busca por numero nao acha msgs ingeridas so com author_name (chat_id NULL no inbound).
+      let names = [];
+      try {
+        const cs = await lunaDbQuery("SELECT name FROM contacts WHERE name ILIKE $1 OR metadata->>'phone' ILIKE $1 LIMIT 5", [q]);
+        names = cs.map(function (c) { return c.name; }).filter(Boolean);
+      } catch (e) {}
+      const extra = names.map(function (n, i) { return "(author_name ILIKE $" + (i + 3) + " OR sender ILIKE $" + (i + 3) + ")"; });
+      const where = ["metadata->>'chat_id' ILIKE $1", "sender ILIKE $1", "author_name ILIKE $1"].concat(extra).join(' OR ');
+      const pArr = [q, limit].concat(names.map(function (n) { return '%' + n + '%'; }));
+      rows = await lunaDbQuery("SELECT direction, sender, body, author_name, created_at, metadata->>'chat_id' AS chat_id FROM messages WHERE channel='whatsapp' AND (" + where + ") ORDER BY created_at DESC LIMIT $2", pArr);
     } else {
       rows = await lunaDbQuery(
         `SELECT direction, sender, body, author_name, created_at, metadata->>'chat_id' AS chat_id
@@ -2973,6 +3007,7 @@ async function dashboardCreateReviewVote(params) {
 // pesquisa e lê notas do brain a hora que quiser, por tool call.
 // ═══════════════════════════════════════════════════════════════════════════
 
+console.log('[BRAIN_DEBUG] BRAIN_INTERNAL_URL=' + process.env.BRAIN_INTERNAL_URL + ' BRAIN_URL=' + process.env.BRAIN_URL);
 const BRAIN_BASE = (process.env.BRAIN_INTERNAL_URL || process.env.BRAIN_URL || 'http://127.0.0.1:4321').replace(/\/+$/, '');
 
 function brainHeaders() {
@@ -3049,6 +3084,57 @@ async function brainSaveOutcome(params) {
 // EXPORTS
 // ═══════════════════════════════════════════════════════════════════════════
 
+
+// ═══════════════════════════════════════════════════════════════════════════
+// postgresQuery v16.82 (2026-12-02) — leitura direta no Postgres local (mesma
+// base do whatsplay/painel). Read-only por padrao: recusa INSERT/UPDATE/DELETE/
+// DROP/ALTER/TRUNCATE/CREATE a menos que allowWrite:true explicito.
+// ═══════════════════════════════════════════════════════════════════════════
+let _pgClient = null;
+function pgClient() {
+  if (_pgClient) return _pgClient;
+  let pg;
+  try {
+    pg = require(require('path').join(__dirname, '..', '..', 'apps', 'dashboard', 'node_modules', 'pg'));
+  } catch (e) {
+    throw new Error('modulo pg nao encontrado em apps/dashboard/node_modules: ' + e.message);
+  }
+  const url = process.env.DATABASE_URL || process.env.LUNA_DATABASE_URL;
+  if (!url) throw new Error('DATABASE_URL nao configurado');
+  _pgClient = new pg.Client(url);
+  return _pgClient;
+}
+
+const PG_WRITE_RE = /\b(insert|update|delete|drop|alter|truncate|create|grant|revoke)\b/i;
+
+async function postgresQuery(params) {
+  const sql = String(params.sql || params.query || '').trim();
+  if (!sql) return err('Informe o SQL: postgresQuery {"sql": "SELECT ..."}');
+  const allowWrite = params.allowWrite === true || params.allowWrite === 'true';
+  if (!allowWrite && PG_WRITE_RE.test(sql)) {
+    return err('postgresQuery e read-only. Para INSERT/UPDATE/DELETE passe allowWrite: true explicitamente (use com cuidado).');
+  }
+  const maxRows = Math.min(parseInt(params.maxRows || '50', 10) || 50, 500);
+  try {
+    const client = pgClient();
+    if (!_pgClient._connected) { await client.connect(); _pgClient._connected = true; }
+    const t0 = Date.now();
+    const result = await client.query({ text: sql, rowMode: 'array' });
+    const cols = result.fields ? result.fields.map(f => f.name) : [];
+    const rows = (result.rows || []).slice(0, maxRows);
+    return ok({
+      stdout: `🐘 ${rows.length} linha(s)${result.rows && result.rows.length > maxRows ? ' (truncado de ' + result.rows.length + ')' : ''} | ${cols.length} coluna(s) | ${Date.now() - t0}ms\n` +
+        cols.join(' | ') + '\n' +
+        rows.map(r => JSON.stringify(r)).join('\n'),
+      rowCount: rows.length,
+      columns: cols,
+      rows: rows,
+    });
+  } catch (e) {
+    return err(`postgresQuery falhou: ${String(e.message || e).slice(0, 300)}`);
+  }
+}
+
 // Meta-tools v7.2 — listTools/toolInfo vivem em tool-catalog.cjs (fonte da
 // documentação). Require LAZY dentro da função: tool-catalog.cjs exige
 // luna-tools.cjs pra verificação, então require no topo criaria ciclo.
@@ -3064,6 +3150,7 @@ module.exports = {
   brainSearch,
   brainRead,
   brainSaveOutcome,
+  postgresQuery, // v16.82 leitura direta Postgres local
   // Aliases for natively-named tools
   web_search: searchWeb,
   webSearch: searchWeb,
