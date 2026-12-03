@@ -276,7 +276,8 @@ async function whatsappSendMessage(params = {}) {
   try {
     const to = params.to || params.contact || params.grupo || params.group || params.destinatario || '';
     const message = params.message || params.text || params.mensagem || '';
-    if (!to || !message) return err('to e message são obrigatórios: whatsappSendMessage {"to": "Abner", "message": "oi"}');
+    const media = params.media || params.anexo || params.arquivo || ''; /* v16.170-media */
+    if (!to || (!media && !message)) return err('to e (message ou media) obrigatorios'); /* v16.170-media */
 
     const target = await resolveTarget(to);
     if (!target) return err(`Destino vazio.`);
@@ -289,6 +290,13 @@ async function whatsappSendMessage(params = {}) {
     }
 
     const chatId = target.chatId;
+    // v16.184-anti-duplicata (owner 03/12): kernel stateless/reidratação re-executava o turno e o whatsappSendMessage idêntico saía 2x-3x. Guard na borda: mesmo destino (normalizado) + mesmo texto < 120s = suprime.
+    if (!media) {
+      try {
+        const _dup = await q("SELECT id FROM messages WHERE direction='outbound' AND channel='whatsapp' AND send_state IS NOT NULL AND send_state NOT ILIKE '%fail%' AND body = $1 AND regexp_replace(metadata->>'chat_id', '@(c|g)\.us$', '') = regexp_replace($2, '@(c|g)\.us$', '') AND created_at > now() - interval '120 seconds' ORDER BY created_at DESC LIMIT 1", [String(message), chatId]);
+        if (_dup.length) return ok({ stdout: 'Duplicata suprimida (mesmo destino/texto < 120s). Msg original id=' + _dup[0].id, suppressedDuplicate: true });
+      } catch (_e184) {}
+    }
     // Fila oficial: get-or-create org→client→conversation, INSERT queued + notify
     let org = await q("SELECT id FROM organizations WHERE slug='nexo' LIMIT 1");
     if (!org.length) org = await q("INSERT INTO organizations (name, slug) VALUES ('Nexo Digital','nexo') RETURNING id");
@@ -306,7 +314,7 @@ async function whatsappSendMessage(params = {}) {
     }
     const ins = await q(
       "INSERT INTO messages (conversation_id, direction, channel, sender, body, send_state, metadata) VALUES ($1,'outbound','whatsapp','luna',$2,'queued',$3) RETURNING id",
-      [conv[0].id, String(message) /* v16.99a: fim do slice(0,900) — mensagem completa (decreto zero limite) */, JSON.stringify({ source: 'kernel-whatsapp-tools', chat_id: chatId, chat_name: target.display, owner: 'luna' })]
+      [conv[0].id, String(message) /* v16.99a: fim do slice(0,900) — mensagem completa (decreto zero limite) */, JSON.stringify(Object.assign({ source: 'kernel-whatsapp-tools', chat_id: chatId, chat_name: target.display, owner: 'luna' }, media ? { media: String(media) } : {})) /* v16.170-media */]
     );
     await q("SELECT pg_notify('luna_outbound', $1)", [String(ins[0].id)]);
     const tipo = target.kind === 'group' ? 'grupo' : 'contato';
