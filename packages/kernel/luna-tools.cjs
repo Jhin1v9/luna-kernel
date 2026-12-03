@@ -2186,7 +2186,8 @@ async function dashboardGetCashBox(params) {
   if (!result_result_data.success) return result_result_data;
   const result_data = result_result_data.data;
   const data = result_data;
-  return ok({ stdout: `💵 Caixa: €${data.balance?.value || data.balance || 0}\nÚltima atualização: ${data.lastUpdate || 'N/A'}` });
+  const _b = data.balance; const _v = (_b && typeof _b === 'object') ? _b.value : (_b ?? 0);
+  return ok({ stdout: `💵 Caixa: €${_v}\nÚltima atualização: ${data.lastUpdate || data.lastUpdated || 'N/A'}` });
 }
 
 async function dashboardAddCashEntry(params) {
@@ -3308,6 +3309,25 @@ module.exports = {
   dashboardJoinTimeline,
   dashboardAdvanceTimelineStep,
   dashboardCreateReviewVote,
+  // v16.83 (2026-12-03, decreto owner): controle da tela do PC — monitorOff/monitorOn
+  monitorOff: async () => {
+    const { execFile } = require('child_process');
+    return new Promise((resolve) => {
+      execFile('powershell', ['-NoProfile','-ExecutionPolicy','Bypass','-File','C:\\luna-bridge\\monitoroff.ps1'], { timeout: 15000 }, (e, so, se) => {
+        if (e) return resolve(err(`monitorOff falhou: ${e.message} ${se || ''}`));
+        resolve(ok({ stdout: '💻 Monitor DESLIGADO (tela apagada, PC segue on).' }));
+      });
+    });
+  },
+  monitorOn: async () => {
+    const { execFile } = require('child_process');
+    return new Promise((resolve) => {
+      execFile('powershell', ['-NoProfile','-ExecutionPolicy','Bypass','-File','C:\\luna-bridge\\monitoron.ps1'], { timeout: 15000 }, (e, so, se) => {
+        if (e) return resolve(err(`monitorOn falhou: ${e.message} ${se || ''}`));
+        resolve(ok({ stdout: '💻 Monitor LIGADO (tela acesa).' }));
+      });
+    });
+  },
   // System
   getCurrentDirectory,
   // v10.2: Visible mode control
