@@ -79,6 +79,8 @@ const CORE_TOOLS = [
   { name: 'readMediaFile', cat: '🧠 Sistema', desc: 'Inspeciona imagem/vídeo (tipo, tamanho).', params: '{path}', ex: { path: '{{WORKSPACE}}/foto.png' } },
   { name: 'lunaSelfUpdate', cat: '🧠 Sistema', desc: 'Atualiza a Luna do GitHub (dryRun p/ simular).', params: '{dryRun?}', ex: { dryRun: true } },
   { name: 'setVisibleMode', cat: '🧠 Sistema', desc: 'Liga/desliga modo visual da Luna.', params: '{}', ex: {} },
+  { name: 'monitorOff', cat: '🖥️ PC', desc: 'Desliga a tela do PC (monitor entra em standby, PC continua ligado). Sem risco de dano.', params: '{}', ex: {} },
+  { name: 'monitorOn', cat: '🖥️ PC', desc: 'Liga/acorda a tela do PC (sai do standby).', params: '{}', ex: {} },
   { name: 'getVisibleMode', cat: '🧠 Sistema', desc: 'Retorna o modo visual atual.', params: '{}', ex: {} },
   { name: 'openDebugTerminal', cat: '🧠 Sistema', desc: 'Abre terminal de debug de um processo Luna.', params: '{process?, lines?}', ex: { process: 'luna-server', lines: 50 } },
   { name: 'validateProject', cat: '🧠 Sistema', desc: 'Valida a estrutura de um projeto (lint + checks).', params: '{path}', ex: { path: '{{WORKSPACE}}' } },
@@ -175,6 +177,10 @@ const EXTRA_DASHBOARD_TOOLS = {
     { name: 'whatsappSendMessage', desc: 'Envia msg pra NOME, jid ou número — grupo incluído. FLUXO: listar → escolher → enviar.', params: ['to', 'message'] },
     { name: 'whatsappClearQueue', desc: 'Fila outbound: SEM params = LISTA pendentes (id+chat+previa, nao apaga). modo:"uma"+id apaga uma; modo:"chat"+chat apaga de um chat; modo:"todas" ZERA tudo. Sempre mostra o que apagou.', params: ['modo?', 'id?', 'chat?'] }, // v16.50-clear-queue-v2
     { name: 'printScreen', desc: '📸 Captura a TELA (Windows), copia a imagem pro clipboard e cola no chat pra analise visual — use em auto-diagnostico (quota esgotada, telas de erro, WA desconectado). Depois do print, LEIA a imagem.', params: ['modo?', 'alvo?'] }, // v16.72-printscreen
+    { name: 'printFlow', desc: '🖨️ FLUXO DE PRINT (3 passos EXATOS): PASSO 1 — getPrint SEM PARAMS: lista janelas com [processo] + titulo. PASSO 2 — getPrint {alvo:"janela", titulo:"PARTE DO TITULO"}: imagem ANEXADA no resultado, VOCE OLHA e descreve. Errou o titulo? O erro ja traz a lista. PASSO 3 — print certo? sendPrint {to:"CONTATO", mensagem:"legenda"}: captura NA HORA, full-res, FOTO nunca figurinha. Atalho: ja sabe o que mandar? Pule pro 3 com alvo:"tela".', params: [] }, // v16.173-printflow
+    { name: 'printFlow', desc: '🖨️ FLUXO DE PRINT (leia antes): 1) getPrint SEM params = lista as janelas/processos abertos. 2) getPrint {alvo:"janela",titulo:"nome"} captura e VOCE VE a imagem no resultado. 3) Se ok: sendPrint {to, mensagem} ou whatsappSendMessage com media:"tela" — a captura acontece na hora do envio, full-res, sempre como FOTO (nunca figurinha).', params: [] }, // v16.171-getprint
+    { name: 'getPrint', desc: '📸 Captura a tela PRA VOCE ANALISAR: {listar:true} lista as janelas abertas; {alvo:"janela",titulo:"parte do titulo"} captura uma janela especifica; {alvo:"tela"} (padrao) captura tudo. A imagem vem em base64 no resultado — LEIA e diga o que ve (quota? erro? WA desconectado?).', params: ['alvo?', 'titulo?', 'listar?'] }, // v16.160-getprint
+    { name: 'sendPrint', desc: '📸 Captura a tela e ENVIA pra um contato: {to:"nome", mensagem:"olha isso", alvo?, titulo?}. Executa a captura e envia ao destinatario.', params: ['to', 'mensagem', 'alvo?', 'titulo?'] }, // v16.160-getprint
     { name: 'whatsappAllowContact', desc: 'PROTOCOLO NOVO CONTATO: add nome/número na allowlist + diretório (decree owner).', params: ['name', 'phone?', 'note?'] },
     { name: 'voiceCallPlace', desc: 'INICIA ligacao de voz p/ contato verificado; transcricao volta no chat de origem.', params: ['to', 'assunto', 'reply_chat?'] },
     { name: 'voiceCallEnd', desc: 'ENCERRA a chamada de voz ativa; operador desliga junto.', params: [] },
