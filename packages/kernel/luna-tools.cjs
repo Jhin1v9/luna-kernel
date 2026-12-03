@@ -2211,10 +2211,18 @@ async function dashboardListCashHistory(params) {
   const result_data = await dashboardApi(`/cash-box/history?${query.toString()}`);
   if (!result_data.success) return result_data;
   const data = result_data.data;
-  const raw = data.history || data.entries || data.items || (data.data && (data.data.history || data.data.entries || data.data)) || data;
-  const items = Array.isArray(raw) ? raw : [];
+  const items = Array.isArray(data) ? data : (() => {
+    if (!data || typeof data !== 'object') return [];
+    const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+    const raw = has(data, 'history') ? data.history
+      : has(data, 'entries') ? data.entries
+      : has(data, 'items') ? data.items
+      : Array.isArray(data.data) ? data.data
+      : (data.data && typeof data.data === 'object') ? (has(data.data, 'history') ? data.data.history : has(data.data, 'entries') ? data.data.entries : has(data.data, 'items') ? data.data.items : []) : [];
+    return Array.isArray(raw) ? raw : [];
+  })();
   const fmtH = h => { const a = h.amount || {}; const cur = a.currency || 'EUR'; const v = (a.value !== undefined && a.value !== null) ? a.value : (typeof h.amount === 'number' ? h.amount : null); return v === null ? 'valor n/a' : (cur === 'EUR' ? '€' : cur + ' ') + v; };
-  const lines = items.map(h => `- ${h.type === 'income' ? '📥' : '📤'} ${fmtH(h)} — ${h.description || '(sem descrição)'}`).join('\n');
+  const lines = items.map(h => `- ${h.type === 'income' ? '📥' : '📤'} ${fmtH(h)} — ${h.description || h.source || '(sem descrição)'}`).join('\n');
   return ok({ stdout: `💵 Histórico do caixa (${items.length} itens):\n${lines || 'Vazio.'}` });
 }
 
