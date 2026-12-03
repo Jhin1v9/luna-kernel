@@ -4939,6 +4939,17 @@ COMECE AGORA — primeira ferramenta (sem introdução, sem explicação):`;
     // If the session has no prior assistant events, we need to send the full system prompt
     const hasPriorConversation = recentEvents.some(ev => ev.type === 'assistant' || ev.type === 'tool_call');
     const isFirstMessage = options.isFirstMessage !== undefined ? options.isFirstMessage : !hasPriorConversation;
+    // v16.187-whatsapp-lean (owner 03/12 13:03): msg WhatsApp (sessao work-*) vai SO
+    // com o bloco basico AUTOR/Chat (o proprio userInput ja vem formatado pelo
+    // orchestrator). Zero super prompt, zero reidratacao stateless, zero historico,
+    // zero labels/roteamento. A thread do Kimi Web ja segura persona/master/tools
+    // gravados no primeiro turno — reenvio era custo + snowball de contexto.
+    // Primeira msg da sessao segue o fluxo normal (e o que grava o base na thread).
+    if (typeof sessionId === "string" && sessionId.indexOf("work-") === 0 && !isFirstMessage) {
+      const leanPrompt = String(userInput || "");
+      console.log(`[LUNA-PROMPT] kind=whatsapp-lean bytes=${Buffer.byteLength(leanPrompt, "utf8")} sessao=${sessionId}`);
+      return { prompt: leanPrompt, systemPrompt: '[WHATSAPP LEAN]', historyLines: [], desktopState: '', isFirstMessage: false };
+    }
 
     // v10.21-fix: load external prompt templates so first/follow-up/tool-loop prompts
     // can be edited without code changes.
