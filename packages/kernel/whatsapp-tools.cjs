@@ -239,7 +239,7 @@ async function whatsappClearQueue(params = {}) {
   try {
     if (modo === 'todas') {
       const del = await q(
-        "DELETE FROM messages WHERE direction='outbound' AND send_state <> 'delivered' RETURNING id, metadata, body",
+        "DELETE FROM messages WHERE direction='outbound' AND (send_state IS NULL OR send_state IN ('queued','pending','sending','retry')) RETURNING id, metadata, body",
         []
       );
       if (!del.length) return ok('[vazio] Fila ja estava vazia — nada a apagar.');
@@ -247,7 +247,7 @@ async function whatsappClearQueue(params = {}) {
     }
     if (modo === 'uma' && id) {
       const del = await q(
-        "DELETE FROM messages WHERE id=$1 AND direction='outbound' AND send_state <> 'delivered' RETURNING id, metadata, body",
+        "DELETE FROM messages WHERE id=$1 AND direction='outbound' AND (send_state IS NULL OR send_state IN ('queued','pending','sending','retry')) RETURNING id, metadata, body",
         [id]
       );
       if (!del.length) return err('id nao achado na fila (ou ja entregue): ' + id);
@@ -255,14 +255,14 @@ async function whatsappClearQueue(params = {}) {
     }
     if (modo === 'chat' && chat) {
       const del = await q(
-        "DELETE FROM messages WHERE direction='outbound' AND send_state <> 'delivered' AND metadata->>'chat_name' ILIKE $1 RETURNING id, metadata, body",
+        "DELETE FROM messages WHERE direction='outbound' AND (send_state IS NULL OR send_state IN ('queued','pending','sending','retry')) AND metadata->>'chat_name' ILIKE $1 RETURNING id, metadata, body",
         ['%' + chat + '%']
       );
       if (!del.length) return ok('[vazio] Nenhuma mensagem pendente do chat "' + chat + '". Fila intacta.');
       return ok('[apagadas ' + del.length + ' do chat "' + chat + '"]' + NL + del.map(prev).join(NL));
     }
     const rows = await q(
-      "SELECT id, metadata, body FROM messages WHERE direction='outbound' AND send_state <> 'delivered' ORDER BY id ASC LIMIT 50",
+      "SELECT id, metadata, body FROM messages WHERE direction='outbound' AND (send_state IS NULL OR send_state IN ('queued','pending','sending','retry')) ORDER BY id ASC LIMIT 50",
       []
     );
     if (!rows.length) return ok('[vazio] Fila outbound VAZIA — nada pendente.');
