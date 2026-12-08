@@ -86,7 +86,16 @@ async function resolveTarget(to) {
         "SELECT chat_key, canonical_name, phone_e164 FROM chat_registry WHERE kind='individual' AND (replace(coalesce(phone_e164,''),'@c.us','') = $1 OR replace(chat_key,'@c.us','') = $1) LIMIT 1",
         [digits]
       );
-      if (ind.length) return { chatId: digits, kind: 'individual', display: ind[0].canonical_name };
+      // v33: retorna o chat_key (JID com @) quando disponivel — o placeVoiceCall
+      // usa o JID pro deeplink (imune a nome de exibicao/emoji). Sem JID no
+      // registry, cai no numero puro (comportamento antigo).
+      // v34: quando ha multiplas entradas pro mesmo nome, PREFERIR a que tem
+      // chat_key com @ (JID real do WhatsApp) — a entrada sem @ e so um alias
+      // de nome que o placeVoiceCall nao consegue navegar (openChat por nome
+      // falha quando o nome de exibicao do chat e diferente, ex: emoji).
+      const comJid = ind.find(x => (x.chat_key || '').includes('@'));
+      const escolhido = comJid || ind[0];
+      if (ind.length) return { chatId: escolhido.chat_key || digits, kind: 'individual', display: escolhido.canonical_name };
       return { chatId: digits, kind: 'individual', display: raw };
     }
   }

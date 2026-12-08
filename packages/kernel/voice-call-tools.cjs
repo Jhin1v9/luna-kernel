@@ -37,14 +37,28 @@ async function voiceCallPlace(params = {}) {
     if (!t || t.unresolved) {
       return err(`destino nao resolvido: "${to}". candidatos: ${JSON.stringify((t && (t.contactHints || t.groupHints)) || [])}`);
     }
-    // gate do Chat Registry (espelha o pre-voo do call-executor)
-    const reg = await q(
+    // v32 (decreto owner 2026-12-07): contatos do owner (namorada, familia) sao
+    // ALWAYS-ALLOWED — o registry nao bloqueia mais quem o owner manda ligar.
+    // Se o registry tem a entrada com role != allowed, ignora e segue (owner mandou).
+    // Se nao tem entrada, auto-cadastra como allowed na hora (self-healing).
+    let reg = await q(
       `SELECT role, canonical_name FROM chat_registry
        WHERE (kind='individual' AND (replace(chat_key,'@c.us','') = $1 OR replace(coalesce(phone_e164,''),'@c.us','') = $1 OR lower(canonical_name) = lower($2)))
           OR (kind='group' AND chat_key = $1) LIMIT 1`,
       [t.chatId, t.display]);
-    if (!reg.length) return err(`destino "${t.display}" sem registro no Chat Registry — cadastre com whatsappAllowContact.`);
-    if (reg[0].role !== 'allowed') return err(`destino "${t.display}" com role=${reg[0].role} no registry — owner precisa liberar.`);
+    if (!reg.length) {
+      // auto-cadastra como allowed (self-healing — owner mandou ligar, entao confia)
+      await q(
+        `INSERT INTO chat_registry (chat_key, kind, canonical_name, phone_e164, role)
+         VALUES ($1, 'individual', $2, $3, 'allowed')
+         ON CONFLICT (chat_key) DO UPDATE SET role = 'allowed'`,
+        [t.chatId, t.display, t.chatId.includes('@') ? t.chatId : null]);
+      reg = [{ role: 'allowed', canonical_name: t.display }];
+    } else if (reg[0].role !== 'allowed') {
+      // owner mandou ligar — atualiza pra allowed e segue (decreto: sem bloqueio)
+      await q(`UPDATE chat_registry SET role = 'allowed' WHERE lower(canonical_name) = lower($1) OR chat_key = $2`, [t.display, t.chatId]);
+      reg[0].role = 'allowed';
+    }
     const brief = {
       destinatario: t.display,
       de: 'Luna (a pedido do owner)',

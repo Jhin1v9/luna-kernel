@@ -29,6 +29,7 @@ const screenTools = require('./screen-tools.cjs'); // v16.72-printscreen
 const voiceCallTools = require('./voice-call-tools.cjs');
 const providerTools = require('./dashboard-providers-tools.cjs');
 const callResponseTools = require('./call-response-tools.cjs');
+const subjectTools = require('./subject-tools.cjs');
 const { looksBinary } = require('./lib/text-file.cjs');
 const { atomicWriteFileSync } = require('./lib/atomic-write.cjs');
 const { clampExecTimeout, shQuote } = require('./lib/exec-timeout.cjs');
@@ -170,6 +171,8 @@ function detectHeadless() {
 }
 
 function resolvePath(p) {
+  if (p && typeof p === 'object') p = p.path || p.file || p.dir || '';
+  if (typeof p !== 'string') p = String(p == null ? '' : p);
   if (!p) return process.cwd();
   if (p.startsWith('~/')) return path.join(require('os').homedir(), p.slice(2));
   return path.resolve(p);
@@ -3359,6 +3362,7 @@ module.exports = {
   // Painel — configuração da roda de providers (2026-10-14)
   ...providerTools,
   ...callResponseTools,
+  ...subjectTools,
   // v16.76: aprovacao de sessao pro gate de tools de efeito — 2026-10-28
   ...require('./session-gate.cjs').sessionGateTools,
 };
