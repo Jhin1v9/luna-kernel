@@ -164,3 +164,4 @@ echo.
 echo Teste:   curl http://localhost:8791/health
 echo.
 pause
+exit /b 0

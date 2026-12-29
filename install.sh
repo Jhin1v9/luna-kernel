@@ -167,3 +167,5 @@ if [[ -n "$TUNNEL_URL" ]]; then
 else
   echo "⚠️  URL do túnel não capturada ainda. Veja $BRIDGE_DIR/tunnel.log"
 fi
+
+exit 0
