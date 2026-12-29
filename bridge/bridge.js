@@ -59,6 +59,12 @@ let toolList = [];
 
 function loadTools() {
   try {
+    // Adiciona NODE_PATH ao module.paths se definido (resolve pg e outras deps do pnpm)
+    if (process.env.NODE_PATH) {
+      process.env.NODE_PATH.split(':).forEach(p => {
+        if (p && !module.paths.includes(p)) module.paths.unshift(p);
+      });
+    }
     // limpa cache pra pegar versao nova
     try { delete require.cache[require.resolve(KERNEL_TOOLS_PATH)]; } catch (e) {}
     const lt = require(KERNEL_TOOLS_PATH) || {};

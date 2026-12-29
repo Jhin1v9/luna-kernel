@@ -131,6 +131,7 @@ if [[ ! -f "$BRIDGE_DIR/.env" ]]; then
 BRIDGE_TOKEN=$BRIDGE_TOKEN
 BRIDGE_PORT=8791
 LUNA_TOOLS_PATH=$LUNA_DIR/apps/dashboard/node_modules/@luna/kernel/luna-tools.cjs
+NODE_PATH=$LUNA_DIR/node_modules/.pnpm/pg@8.22.0/node_modules:$LUNA_DIR/node_modules
 EOF
   echo "✅ Token da ponte gerado em $BRIDGE_DIR/.env"
 else
