@@ -142,8 +142,14 @@ async function invokeTool(name, args) {
       if (calls.length > 50) throw new Error('batchExecute: max 50 calls');
       const results = [];
       // leituras em paralelo, escritas seriadas
-      const reads = calls.filter(c => !PATH_TOOLS.has(c.name) && c.name !== 'writeFile' && c.name !== 'appendFile');
-      const writes = calls.filter(c => PATH_TOOLS.has(c.name) || c.name === 'writeFile' || c.name === 'appendFile');
+      const shellCalls = calls.filter(c => c.name === 'executeShell');
+      const nonShell = calls.filter(c => c.name !== 'executeShell');
+      const reads = nonShell.filter(c => !PATH_TOOLS.has(c.name) && c.name !== 'writeFile' && c.name !== 'appendFile');
+      const writes = nonShell.filter(c => PATH_TOOLS.has(c.name) || c.name === 'writeFile' || c.name === 'appendFile');
+      const shellResults = await Promise.all(shellCalls.map(async (c) => {
+        try { return { name: c.name, ok: true, result: await invokeTool(c.name, c.args) }; }
+        catch (e) { return { name: c.name, ok: false, error: String(e).slice(0, 200) }; }
+      }));
       const readResults = await Promise.all(reads.map(async (c) => {
         try { return { name: c.name, ok: true, result: await invokeToolSingle(c.name, c.args) }; }
         catch (e) { return { name: c.name, ok: false, error: String(e).slice(0, 200) }; }
@@ -152,7 +158,9 @@ async function invokeTool(name, args) {
         try { results.push({ name: c.name, ok: true, result: await invokeToolSingle(c.name, c.args) }); }
         catch (e) { results.push({ name: c.name, ok: false, error: String(e).slice(0, 200) }); }
       }
-      return { success: true, results: [...readResults, ...results], summary: { total: calls.length, ok: calls.length } };
+      const allResults = [...shellResults, ...readResults, ...results];
+      const okCount = allResults.filter(r => r.ok).length;
+      return { success: true, results: allResults, summary: { total: calls.length, ok: okCount } };
     }
     return await invokeToolSingle(name, args);
   });
