@@ -1,0 +1,1770 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LUNA OPS DECK — Mission Control</title>
+<meta name="description" content="Painel operacional em tempo real da Luna AI">
+<style>
+/* ═══════════════════════════════════════════════════════════════════
+   DESIGN TOKENS — Luna AI Design System v1.0
+   Baseado em: Linear, Vercel, Datadog, Grafana
+   ═══════════════════════════════════════════════════════════════════ */
+:root {
+  /* Cores de IA — dark mode */
+  --bg-primary: #0a0a0f;
+  --bg-secondary: #12121a;
+  --bg-tertiary: #1a1a25;
+  --bg-elevated: #22222f;
+
+  /* Surface levels */
+  --surface-1: rgba(18, 18, 26, 0.8);
+  --surface-2: rgba(26, 26, 37, 0.9);
+  --surface-3: rgba(34, 34, 47, 0.95);
+
+  /* Borders */
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-default: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.15);
+
+  /* Text */
+  --text-primary: #e8e8ed;
+  --text-secondary: #a0a0b0;
+  --text-tertiary: #606070;
+  --text-disabled: #404050;
+
+  /* Brand colors */
+  --accent-primary: #6c5ce7;
+  --accent-secondary: #a29bfe;
+  --accent-cyan: #22d3ee;
+  --accent-green: #00d084;
+  --accent-amber: #ffb347;
+  --accent-red: #ff4757;
+  --accent-pink: #e056fd;
+  --accent-blue: #54a0ff;
+
+  /* Status */
+  --status-online: #00d084;
+  --status-warning: #ffb347;
+  --status-error: #ff4757;
+  --status-offline: #606070;
+
+  /* Typography */
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace;
+  --font-sans: "Inter", "SF Pro Display", -apple-system, BlinkMacSystemFont, sans-serif;
+
+  /* Spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  /* Radius */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+
+  /* Shadows */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.5);
+  --shadow-glow-cyan: 0 0 20px rgba(34, 211, 238, 0.15);
+  --shadow-glow-green: 0 0 20px rgba(0, 208, 132, 0.15);
+  --shadow-glow-red: 0 0 20px rgba(255, 71, 87, 0.15);
+
+  /* Transitions */
+  --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-normal: 250ms cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-slow: 350ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   RESET & BASE
+   ═══════════════════════════════════════════════════════════════════ */
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  font-family: var(--font-sans);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  min-height: 100vh;
+  overflow-x: hidden;
+  line-height: 1.5;
+}
+
+/* Background gradient sutil */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background: 
+    radial-gradient(ellipse at 20% -10%, rgba(108, 92, 231, 0.08), transparent 50%),
+    radial-gradient(ellipse at 80% 110%, rgba(34, 211, 238, 0.06), transparent 50%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   LAYOUT — Grid 3 colunas
+   ═══════════════════════════════════════════════════════════════════ */
+.app {
+  display: grid;
+  grid-template-columns: 260px 1fr 320px;
+  grid-template-rows: 56px 1fr;
+  grid-template-areas:
+    "header header header"
+    "sidebar main info";
+  height: 100vh;
+  position: relative;
+  z-index: 1;
+}
+
+@media (max-width: 1200px) {
+  .app {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      "header"
+      "main";
+  }
+  .sidebar, .info { display: none; }
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   HEADER
+   ═══════════════════════════════════════════════════════════════════ */
+.header {
+  grid-area: header;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 0 var(--space-5);
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--border-subtle);
+  backdrop-filter: blur(20px);
+  position: sticky;
+  top: 0;
+  z-index: 100;
+}
+
+.logo {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: 0.5px;
+}
+
+.logo-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, var(--accent-primary), var(--accent-cyan));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: white;
+  box-shadow: var(--shadow-glow-cyan);
+}
+
+.logo-text {
+  background: linear-gradient(135deg, var(--accent-primary), var(--accent-cyan));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.header-tag {
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+  padding: 4px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 20px;
+}
+
+.header-spacer {
+  flex: 1;
+}
+
+/* Status badges no header */
+.status-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.status-badge {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px 12px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 500;
+  font-family: var(--font-mono);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+  transition: all var(--transition-fast);
+}
+
+.status-badge:hover {
+  border-color: var(--border-default);
+  background: var(--surface-3);
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  position: relative;
+}
+
+.status-dot::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+  animation: pulse 2s infinite;
+}
+
+.status-dot.online {
+  background: var(--status-online);
+}
+.status-dot.online::after {
+  background: rgba(0, 208, 132, 0.3);
+}
+
+.status-dot.warning {
+  background: var(--status-warning);
+}
+.status-dot.warning::after {
+  background: rgba(255, 179, 71, 0.3);
+}
+
+.status-dot.error {
+  background: var(--status-error);
+}
+.status-dot.error::after {
+  background: rgba(255, 71, 87, 0.3);
+}
+
+.status-dot.offline {
+  background: var(--status-offline);
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(1.2); }
+}
+
+/* Relógio */
+.clock {
+  text-align: right;
+  font-family: var(--font-mono);
+}
+
+.clock-time {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--accent-cyan);
+  line-height: 1;
+}
+
+.clock-label {
+  font-size: 10px;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  margin-top: 2px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   SIDEBAR — Chats & Navegação
+   ═══════════════════════════════════════════════════════════════════ */
+.sidebar {
+  grid-area: sidebar;
+  background: var(--surface-1);
+  border-right: 1px solid var(--border-subtle);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.sidebar-section {
+  padding: var(--space-4);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.sidebar-title {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+  margin-bottom: var(--space-3);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.sidebar-title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+/* Chat items */
+.chat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.chat-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  border-left: 2px solid transparent;
+}
+
+.chat-item:hover {
+  background: var(--surface-2);
+}
+
+.chat-item.active {
+  background: var(--surface-2);
+  border-left-color: var(--accent-cyan);
+}
+
+.chat-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.chat-avatar.owner {
+  background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
+  color: white;
+}
+
+.chat-avatar.venus {
+  background: linear-gradient(135deg, #fd79a8, #e84393);
+  color: white;
+}
+
+.chat-avatar.group {
+  background: var(--surface-3);
+  color: var(--text-secondary);
+}
+
+.chat-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-name {
+  font-weight: 500;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-preview {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+
+.chat-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.chat-time {
+  font-size: 10px;
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+}
+
+.chat-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--accent-primary);
+  color: white;
+  font-size: 10px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   MAIN — Feed de Tools em Tempo Real
+   ═══════════════════════════════════════════════════════════════════ */
+.main {
+  grid-area: main;
+  overflow-y: auto;
+  padding: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* Page header */
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.page-title {
+  font-size: 20px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.page-title-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent-cyan);
+}
+
+.page-subtitle {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 4px;
+}
+
+/* Filters */
+.filters {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.filter-btn {
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  font-size: 11px;
+  font-weight: 500;
+  font-family: var(--font-mono);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.filter-btn:hover {
+  border-color: var(--border-default);
+  color: var(--text-primary);
+}
+
+.filter-btn.active {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: white;
+}
+
+.filter-count {
+  padding: 1px 6px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.15);
+  font-size: 10px;
+}
+
+/* Search */
+.search-box {
+  position: relative;
+  margin-left: var(--space-3);
+}
+
+.search-input {
+  width: 200px;
+  padding: 6px 12px 6px 32px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-family: var(--font-mono);
+  outline: none;
+  transition: all var(--transition-fast);
+}
+
+.search-input:focus {
+  border-color: var(--accent-cyan);
+  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.1);
+}
+
+.search-input::placeholder {
+  color: var(--text-territory);
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   TOOL CARDS — Componente principal
+   ═══════════════════════════════════════════════════════════════════ */
+.tools-feed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.tool-card {
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  transition: all var(--transition-normal);
+  animation: slideIn 0.3s ease-out;
+}
+
+.tool-card:hover {
+  border-color: var(--border-default);
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
+}
+
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.tool-card.running {
+  border-color: rgba(255, 179, 71, 0.3);
+}
+
+.tool-card.success {
+  border-left: 3px solid var(--status-online);
+}
+
+.tool-card.error {
+  border-left: 3px solid var(--status-error);
+}
+
+.tool-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(0, 0, 0, 0.1);
+}
+
+.tool-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.tool-icon.shell {
+  background: rgba(108, 92, 231, 0.15);
+  color: var(--accent-primary);
+}
+
+.tool-icon.file {
+  background: rgba(84, 160, 255, 0.15);
+  color: var(--accent-blue);
+}
+
+.tool-icon.whatsapp {
+  background: rgba(0, 208, 132, 0.15);
+  color: var(--accent-green);
+}
+
+.tool-icon.brain {
+  background: rgba(255, 179, 71, 0.15);
+  color: var(--accent-amber);
+}
+
+.tool-icon.error {
+  background: rgba(255, 71, 87, 0.15);
+  color: var(--accent-red);
+}
+
+.tool-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.tool-name {
+  font-weight: 600;
+  font-size: 13px;
+  font-family: var(--font-mono);
+  color: var(--text-primary);
+}
+
+.tool-context {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: 2px;
+}
+
+.tool-chat-tag {
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  font-size: 10px;
+  font-family: var(--font-mono);
+}
+
+.tool-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.tool-timestamp {
+  font-size: 10px;
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+}
+
+.tool-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 12px;
+  font-size: 10px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.tool-status.success {
+  background: rgba(0, 208, 132, 0.12);
+  color: var(--status-online);
+}
+
+.tool-status.error {
+  background: rgba(255, 71, 87, 0.12);
+  color: var(--status-error);
+}
+
+.tool-status.running {
+  background: rgba(255, 179, 71, 0.12);
+  color: var(--status-warning);
+}
+
+.tool-status.running::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pulse 1s infinite;
+}
+
+.tool-body {
+  padding: var(--space-3) var(--space-4);
+}
+
+.tool-params {
+  background: var(--bg-tertiary);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  margin-bottom: var(--space-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow-x: auto;
+  border: 1px solid var(--border-subtle);
+}
+
+.param-line {
+  display: flex;
+  gap: var(--space-2);
+  padding: 2px 0;
+}
+
+.param-key {
+  color: var(--accent-blue);
+  flex-shrink: 0;
+}
+
+.param-value {
+  color: var(--accent-amber);
+  word-break: break-all;
+}
+
+.tool-result {
+  background: var(--bg-tertiary);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  max-height: 200px;
+  overflow-y: auto;
+  border-left: 3px solid var(--status-online);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.tool-result.error {
+  border-left-color: var(--status-error);
+  background: rgba(255, 71, 87, 0.05);
+}
+
+.tool-result-collapsed {
+  max-height: 60px;
+  overflow: hidden;
+  position: relative;
+}
+
+.tool-result-collapsed::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 30px;
+  background: linear-gradient(transparent, var(--bg-tertiary));
+}
+
+.tool-expand-btn {
+  margin-top: var(--space-2);
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-family: var(--font-mono);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.tool-expand-btn:hover {
+  border-color: var(--accent-cyan);
+  color: var(--accent-cyan);
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   INFO PANEL — Stats, Vênus, Ações
+   ═══════════════════════════════════════════════════════════════════ */
+.info {
+  grid-area: info;
+  background: var(--surface-1);
+  border-left: 1px solid var(--border-subtle);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.info-section {
+  padding: var(--space-4);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.info-title {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+  margin-bottom: var(--space-3);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.info-title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+/* Stats grid */
+.stats-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}
+
+.stat-card {
+  background: var(--surface-2);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  text-align: center;
+  transition: all var(--transition-fast);
+}
+
+.stat-card:hover {
+  background: var(--surface-3);
+  transform: translateY(-1px);
+}
+
+.stat-value {
+  font-size: 24px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  line-height: 1;
+}
+
+.stat-value.success { color: var(--status-online); }
+.stat-value.error { color: var(--status-error); }
+.stat-value.info { color: var(--accent-cyan); }
+.stat-value.warning { color: var(--status-warning); }
+
+.stat-label {
+  font-size: 9px;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  margin-top: var(--space-1);
+}
+
+/* Vênus card */
+.venus-card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--surface-2);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-subtle);
+}
+
+.venus-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #fd79a8, #e84393);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 16px;
+  color: white;
+  box-shadow: 0 0 20px rgba(232, 67, 147, 0.3);
+}
+
+.venus-info {
+  flex: 1;
+}
+
+.venus-name {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.venus-status {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: 2px;
+}
+
+/* Process list */
+.process-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.process-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-2);
+  border-radius: var(--radius-md);
+  font-size: 11px;
+  font-family: var(--font-mono);
+}
+
+.process-name {
+  color: var(--text-secondary);
+}
+
+.process-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+}
+
+.process-status.online { color: var(--status-online); }
+.process-status.warning { color: var(--status-warning); }
+.process-status.error { color: var(--status-error); }
+
+/* Ações rápidas */
+.actions-grid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.action-btn {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  text-align: left;
+  width: 100%;
+}
+
+.action-btn:hover {
+  background: var(--surface-3);
+  border-color: var(--accent-primary);
+  transform: translateX(2px);
+}
+
+.action-btn.danger:hover {
+  border-color: var(--status-error);
+  color: var(--status-error);
+}
+
+.action-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   SCROLLBAR
+   ═══════════════════════════════════════════════════════════════════ */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--surface-3);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-strong);
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   ANIMATIONS
+   ═══════════════════════════════════════════════════════════════════ */
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.3s ease-out;
+}
+
+.animate-slide-up {
+  animation: slideUp 0.3s ease-out;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   UTILITIES
+   ═══════════════════════════════════════════════════════════════════ */
+.text-mono { font-family: var(--font-mono); }
+.text-success { color: var(--status-online); }
+.text-error { color: var(--status-error); }
+.text-warning { color: var(--status-warning); }
+.text-info { color: var(--accent-cyan); }
+.text-tertiary { color: var(--text-tertiary); }
+
+.mb-1 { margin-bottom: var(--space-1); }
+.mb-2 { margin-bottom: var(--space-2); }
+.mb-3 { margin-bottom: var(--space-3); }
+.mb-4 { margin-bottom: var(--space-4); }
+
+.hidden { display: none !important; }
+
+/* Empty state */
+.empty-state {
+  text-align: center;
+  padding: var(--space-8) var(--space-4);
+  color: var(--text-tertiary);
+}
+
+.empty-icon {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto var(--space-4);
+  border-radius: 50%;
+  background: var(--surface-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+  color: var(--text-tertiary);
+}
+
+.empty-title {
+  font-size: 14px;
+  font-weight: 500;
+  margin-bottom: var(--space-2);
+}
+
+.empty-subtitle {
+  font-size: 12px;
+}
+</style>
+</head>
+<body>
+
+<div class="app">
+  <!-- ═════════════════════════════════════════════════════════════════
+       HEADER
+       ═════════════════════════════════════════════════════════════════ -->
+  <header class="header">
+    <div class="logo">
+      <div class="logo-mark">L</div>
+      <span class="logo-text">LUNA OPS DECK</span>
+    </div>
+
+    <span class="header-tag">MISSION CONTROL</span>
+
+    <div class="header-spacer"></div>
+
+    <div class="status-group">
+      <div class="status-badge">
+        <span class="status-dot online"></span>
+        <span>PONTE</span>
+      </div>
+      <div class="status-badge">
+        <span class="status-dot online"></span>
+        <span>KERNEL</span>
+      </div>
+      <div class="status-badge">
+        <span class="status-dot warning"></span>
+        <span>VENUS</span>
+      </div>
+    </div>
+
+    <div class="clock">
+      <div class="clock-time" id="clock">21:31:00</div>
+      <div class="clock-label" id="session">sessao ativa</div>
+    </div>
+  </header>
+
+  <!-- ═════════════════════════════════════════════════════════════════
+       SIDEBAR — Chats
+       ═════════════════════════════════════════════════════════════════ -->
+  <aside class="sidebar">
+    <div class="sidebar-section">
+      <div class="sidebar-title">Chats Ativos</div>
+      <div class="chat-list" id="chat-list">
+        <!-- Preenchido via JS -->
+      </div>
+    </div>
+
+    <div class="sidebar-section">
+      <div class="sidebar-title">Filtros Rapidos</div>
+      <div style="display: flex; flex-direction: column; gap: 4px;">
+        <button class="filter-btn active" data-filter="all">
+          <span>Todos</span>
+          <span class="filter-count">147</span>
+        </button>
+        <button class="filter-btn" data-filter="shell">
+          <span>Shell</span>
+          <span class="filter-count">23</span>
+        </button>
+        <button class="filter-btn" data-filter="file">
+          <span>Arquivos</span>
+          <span class="filter-count">18</span>
+        </button>
+        <button class="filter-btn" data-filter="whatsapp">
+          <span>WhatsApp</span>
+          <span class="filter-count">89</span>
+        </button>
+        <button class="filter-btn" data-filter="error">
+          <span>Erros</span>
+          <span class="filter-count">3</span>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ═════════════════════════════════════════════════════════════════
+       MAIN — Feed de Tools
+       ═════════════════════════════════════════════════════════════════ -->
+  <main class="main">
+    <div class="page-header">
+      <div>
+        <div class="page-title">
+          <div class="page-title-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+            </svg>
+          </div>
+          Execucao de Tools
+        </div>
+        <div class="page-subtitle">Tempo real — atualizacao automatica a cada 2s</div>
+      </div>
+
+      <div class="filters">
+        <div class="search-box">
+          <svg style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); width: 14px; height: 14px; color: var(--text-tertiary);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"/>
+            <path d="m21 21-4.35-4.35"/>
+          </svg>
+          <input type="text" class="search-input" placeholder="Filtrar... ( / )" id="search">
+        </div>
+        <button class="filter-btn" id="pause-btn">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+            <rect x="6" y="4" width="4" height="16"/>
+            <rect x="14" y="4" width="4" height="16"/>
+          </svg>
+          <span>Pausar</span>
+        </button>
+        <button class="filter-btn" id="sound-btn">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/>
+          </svg>
+          <span>Som</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Tools Feed -->
+    <div class="tools-feed" id="tools-feed">
+      <!-- Tool cards inseridos via JS -->
+    </div>
+
+    <!-- Empty state -->
+    <div class="empty-state" id="empty-state" style="display: none;">
+      <div class="empty-icon">
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+          <circle cx="12" cy="12" r="10"/>
+          <polyline points="12 6 12 12 16 14"/>
+        </svg>
+      </div>
+      <div class="empty-title">Aguardando execucao de tools</div>
+      <div class="empty-subtitle">As tools aparecerao aqui em tempo real</div>
+    </div>
+  </main>
+
+  <!-- ═════════════════════════════════════════════════════════════════
+       INFO PANEL — Stats, Venus, Acoes
+       ═════════════════════════════════════════════════════════════════ -->
+  <aside class="info">
+    <!-- Stats -->
+    <div class="info-section">
+      <div class="info-title">Estatisticas</div>
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-value success">147</div>
+          <div class="stat-label">Tools OK</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value error">3</div>
+          <div class="stat-label">Erros</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value info">12</div>
+          <div class="stat-label">Chats</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value warning">2.1s</div>
+          <div class="stat-label">Latencia</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Venus Status -->
+    <div class="info-section">
+      <div class="info-title">Status Venus</div>
+      <div class="venus-card">
+        <div class="venus-avatar">V</div>
+        <div class="venus-info">
+          <div class="venus-name">Venus</div>
+          <div class="venus-status">
+            <span class="status-dot warning"></span>
+            <span>Modo Gemeos pausado</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Processos PM2 -->
+    <div class="info-section">
+      <div class="info-title">Processos PM2</div>
+      <div class="process-list" id="process-list">
+        <div class="process-item">
+          <span class="process-name">luna-bridge</span>
+          <span class="process-status online">
+            <span class="status-dot online"></span>
+            online
+          </span>
+        </div>
+        <div class="process-item">
+          <span class="process-name">luna-kernel</span>
+          <span class="process-status online">
+            <span class="status-dot online"></span>
+            online
+          </span>
+        </div>
+        <div class="process-item">
+          <span class="process-name">luna-whatsplay</span>
+          <span class="process-status error">
+            <span class="status-dot error"></span>
+            stopped
+          </span>
+        </div>
+        <div class="process-item">
+          <span class="process-name">luna-kimiweb</span>
+          <span class="process-status warning">
+            <span class="status-dot warning"></span>
+            103k restarts
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Acoes Rapidas -->
+    <div class="info-section">
+      <div class="info-title">Acoes Rapidas</div>
+      <div class="actions-grid">
+        <button class="action-btn">
+          <div class="action-icon">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="23 4 23 10 17 10"/>
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+            </svg>
+          </div>
+          <span>Reiniciar Bridge</span>
+        </button>
+        <button class="action-btn">
+          <div class="action-icon">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="3 6 5 6 21 6"/>
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+            </svg>
+          </div>
+          <span>Limpar Fila</span>
+        </button>
+        <button class="action-btn">
+          <div class="action-icon">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+          </div>
+          <span>Exportar Logs</span>
+        </button>
+        <button class="action-btn danger">
+          <div class="action-icon">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10"/>
+              <line x1="15" y1="9" x2="9" y2="15"/>
+              <line x1="9" y1="9" x2="15" y2="15"/>
+            </svg>
+          </div>
+          <span>Emergencia Stop</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Conexao -->
+    <div class="info-section">
+      <div class="info-title">Conexao</div>
+      <div style="display: flex; align-items: center; gap: var(--space-2); font-size: 11px; font-family: var(--font-mono); color: var(--text-tertiary);">
+        <span class="status-dot online"></span>
+        <span>SSE conectado — atualizando a cada 2s</span>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<script>
+"use strict";
+
+/* ═══════════════════════════════════════════════════════════════════
+   STATE
+   ═══════════════════════════════════════════════════════════════════ */
+const state = {
+  filter: "all",
+  paused: false,
+  sound: true,
+  query: "",
+  tools: [],
+  maxTools: 50,
+  stats: { ok: 0, error: 0, total: 0 }
+};
+
+/* ═══════════════════════════════════════════════════════════════════
+   DOM REFERENCES
+   ═══════════════════════════════════════════════════════════════════ */
+const $ = id => document.getElementById(id);
+const feed = $("tools-feed");
+const emptyState = $("empty-state");
+const chatList = $("chat-list");
+const processList = $("process-list");
+
+/* ═══════════════════════════════════════════════════════════════════
+   CLOCK
+   ═══════════════════════════════════════════════════════════════════ */
+function updateClock() {
+  const now = new Date();
+  $("clock").textContent = now.toLocaleTimeString("pt-BR", { hour12: false });
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+const sessionStart = Date.now();
+setInterval(() => {
+  const s = Math.floor((Date.now() - sessionStart) / 1000);
+  const label = s > 3600 ? Math.floor(s/3600) + "h" + Math.floor((s%3600)/60) + "m" : 
+                s > 60 ? Math.floor(s/60) + "m" + (s%60) + "s" : s + "s";
+  $("session").textContent = "ativo ha " + label;
+}, 1000);
+
+/* ═══════════════════════════════════════════════════════════════════
+   AUDIO — Beep de alerta
+   ═══════════════════════════════════════════════════════════════════ */
+let audioCtx = null;
+function beep(freq = 880, duration = 0.08) {
+  if (!state.sound) return;
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.frequency.value = freq;
+    osc.type = "sine";
+    gain.gain.value = 0.04;
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
+    osc.stop(audioCtx.currentTime + duration);
+  } catch {}
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   TOOL CARD — Componente
+   ═══════════════════════════════════════════════════════════════════ */
+function createToolCard(tool) {
+  const card = document.createElement("div");
+  card.className = `tool-card ${tool.status}`;
+  card.dataset.type = tool.type;
+  card.dataset.id = tool.id;
+
+  const iconClass = tool.type === "shell" ? "shell" : 
+                    tool.type === "file" ? "file" :
+                    tool.type === "whatsapp" ? "whatsapp" :
+                    tool.type === "brain" ? "brain" : "shell";
+
+  const iconLetter = tool.type === "shell" ? ">" : 
+                     tool.type === "file" ? "F" :
+                     tool.type === "whatsapp" ? "W" :
+                     tool.type === "brain" ? "B" : "T";
+
+  const statusClass = tool.status === "success" ? "success" :
+                      tool.status === "error" ? "error" : "running";
+
+  const statusText = tool.status === "success" ? "OK" :
+                     tool.status === "error" ? "ERRO" : "EXEC";
+
+  card.innerHTML = `
+    <div class="tool-header">
+      <div class="tool-icon ${iconClass}">${iconLetter}</div>
+      <div class="tool-info">
+        <div class="tool-name">${escapeHtml(tool.name)}</div>
+        <div class="tool-context">
+          <span class="tool-chat-tag">${escapeHtml(tool.chat)}</span>
+          <span>${escapeHtml(tool.context || "")}</span>
+        </div>
+      </div>
+      <div class="tool-meta">
+        <span class="tool-timestamp">${tool.timestamp}</span>
+        <span class="tool-status ${statusClass}">${statusText}</span>
+      </div>
+    </div>
+    <div class="tool-body">
+      ${tool.params ? `
+        <div class="tool-params">
+          ${Object.entries(tool.params).map(([k, v]) => `
+            <div class="param-line">
+              <span class="param-key">${escapeHtml(k)}:</span>
+              <span class="param-value">${escapeHtml(String(v).slice(0, 100))}</span>
+            </div>
+          `).join("")}
+        </div>
+      ` : ""}
+      ${tool.result ? `
+        <div class="tool-result ${tool.status === "error" ? "error" : ""} ${tool.result.length > 200 ? "tool-result-collapsed" : ""}">
+          ${escapeHtml(tool.result.slice(0, 500))}
+        </div>
+        ${tool.result.length > 200 ? `
+          <button class="tool-expand-btn" onclick="this.previousElementSibling.classList.toggle('tool-result-collapsed'); this.textContent = this.previousElementSibling.classList.contains('tool-result-collapsed') ? 'Expandir' : 'Recolher'">
+            Expandir
+          </button>
+        ` : ""}
+      ` : ""}
+    </div>
+  `;
+
+  return card;
+}
+
+function escapeHtml(str) {
+  const div = document.createElement("div");
+  div.textContent = str;
+  return div.innerHTML;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   ADD TOOL — Adiciona ao feed
+   ═══════════════════════════════════════════════════════════════════ */
+function addTool(tool) {
+  state.tools.unshift(tool);
+  state.stats.total++;
+
+  if (tool.status === "success") state.stats.ok++;
+  if (tool.status === "error") {
+    state.stats.error++;
+    beep(520, 0.1);
+  }
+
+  if (state.tools.length > state.maxTools) {
+    const removed = state.tools.pop();
+    const el = feed.querySelector(`[data-id="${removed.id}"]`);
+    if (el) el.remove();
+  }
+
+  if (!state.paused) {
+    const card = createToolCard(tool);
+    feed.prepend(card);
+
+    // Aplicar filtros
+    applyFilters();
+  }
+
+  updateEmptyState();
+  updateStats();
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   FILTERS
+   ═══════════════════════════════════════════════════════════════════ */
+function applyFilters() {
+  const cards = feed.querySelectorAll(".tool-card");
+  cards.forEach(card => {
+    const type = card.dataset.type;
+    const text = card.textContent.toLowerCase();
+
+    const matchFilter = state.filter === "all" || type === state.filter;
+    const matchQuery = !state.query || text.includes(state.query);
+
+    card.style.display = matchFilter && matchQuery ? "" : "none";
+  });
+}
+
+document.querySelectorAll(".filter-btn[data-filter]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".filter-btn[data-filter]").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.filter = btn.dataset.filter;
+    applyFilters();
+  });
+});
+
+$("search").addEventListener("input", e => {
+  state.query = e.target.value.toLowerCase();
+  applyFilters();
+});
+
+/* ═══════════════════════════════════════════════════════════════════
+   PAUSE & SOUND
+   ═══════════════════════════════════════════════════════════════════ */
+$("pause-btn").addEventListener("click", () => {
+  state.paused = !state.paused;
+  $("pause-btn").querySelector("span").textContent = state.paused ? "Retomar" : "Pausar";
+  $("pause-btn").classList.toggle("active", state.paused);
+});
+
+$("sound-btn").addEventListener("click", () => {
+  state.sound = !state.sound;
+  $("sound-btn").classList.toggle("active", state.sound);
+});
+
+/* ═══════════════════════════════════════════════════════════════════
+   KEYBOARD SHORTCUTS
+   ═══════════════════════════════════════════════════════════════════ */
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" && e.key !== "Escape") return;
+
+  if (e.key === "p" || e.key === "P") $("pause-btn").click();
+  if (e.key === "s" || e.key === "S") $("sound-btn").click();
+  if (e.key === "/") { e.preventDefault(); $("search").focus(); }
+  if (e.key === "Escape") {
+    state.query = "";
+    $("search").value = "";
+    state.filter = "all";
+    document.querySelectorAll(".filter-btn[data-filter]").forEach(b => 
+      b.classList.toggle("active", b.dataset.filter === "all"));
+    applyFilters();
+  }
+});
+
+/* ═══════════════════════════════════════════════════════════════════
+   CHAT LIST — Demo data (substituir por SSE real)
+   ═══════════════════════════════════════════════════════════════════ */
+const demoChats = [
+  { name: "Abner", type: "owner", preview: "voiceCallPlace executado", time: "21:09", unread: 0 },
+  { name: "Venus", type: "venus", preview: "Modo Gemeos pausado", time: "--", unread: 0 },
+  { name: "Producao 2026", type: "group", preview: "Mensagem enviada", time: "15/12", unread: 3 },
+  { name: "OnaDance", type: "group", preview: "Jess: nova ideia", time: "15/12", unread: 0 },
+  { name: "JR Reformas", type: "group", preview: "Audio recebido", time: "14/12", unread: 1 },
+];
+
+function renderChats() {
+  chatList.innerHTML = demoChats.map((chat, i) => `
+    <div class="chat-item ${i === 0 ? "active" : ""}" data-chat="${escapeHtml(chat.name)}">
+      <div class="chat-avatar ${chat.type}">${chat.name.charAt(0)}</div>
+      <div class="chat-info">
+        <div class="chat-name">${escapeHtml(chat.name)}</div>
+        <div class="chat-preview">${escapeHtml(chat.preview)}</div>
+      </div>
+      <div class="chat-meta">
+        <span class="chat-time">${chat.time}</span>
+        ${chat.unread > 0 ? `<span class="chat-badge">${chat.unread}</span>` : ""}
+      </div>
+    </div>
+  `).join("");
+
+  chatList.querySelectorAll(".chat-item").forEach(item => {
+    item.addEventListener("click", () => {
+      chatList.querySelectorAll(".chat-item").forEach(c => c.classList.remove("active"));
+      item.classList.add("active");
+    });
+  });
+}
+renderChats();
+
+/* ═══════════════════════════════════════════════════════════════════
+   UPDATE STATS
+   ═══════════════════════════════════════════════════════════════════ */
+function updateStats() {
+  // Atualizar contadores nos cards de stats
+  const statCards = document.querySelectorAll(".stat-value");
+  if (statCards[0]) statCards[0].textContent = state.stats.ok;
+  if (statCards[1]) statCards[1].textContent = state.stats.error;
+  if (statCards[2]) statCards[2].textContent = demoChats.length;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   EMPTY STATE
+   ═══════════════════════════════════════════════════════════════════ */
+function updateEmptyState() {
+  const visibleCards = feed.querySelectorAll(".tool-card:not([style*='display: none'])");
+  emptyState.style.display = visibleCards.length === 0 ? "block" : "none";
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   SSE — Server-Sent Events (conectar ao server.js real)
+   ═══════════════════════════════════════════════════════════════════ */
+function connectSSE() {
+  // Descomentar quando conectar ao server.js real:
+  /*
+  const es = new EventSource("/stream");
+
+  es.onopen = () => {
+    console.log("SSE conectado");
+  };
+
+  es.onerror = () => {
+    console.log("SSE desconectado — reconectando...");
+  };
+
+  es.onmessage = event => {
+    try {
+      const data = JSON.parse(event.data);
+
+      // Processar eventos de tools
+      if (data.events) {
+        data.events.forEach(ev => {
+          addTool({
+            id: Math.random().toString(36).substr(2, 9),
+            name: ev.tool || "unknown",
+            type: ev.type || "shell",
+            chat: ev.chat || "sistema",
+            context: ev.context || "",
+            params: ev.params || {},
+            result: ev.result || "",
+            status: ev.status || "success",
+            timestamp: ev.timestamp || new Date().toLocaleTimeString("pt-BR")
+          });
+        });
+      }
+
+      // Atualizar processos PM2
+      if (data.pm) {
+        updateProcessList(data.pm.processes);
+      }
+
+    } catch (e) {
+      console.error("Erro ao processar evento:", e);
+    }
+  };
+  */
+
+  console.log("SSE descomentado quando conectar ao server.js");
+}
+
+// connectSSE();
+
+/* ═══════════════════════════════════════════════════════════════════
+   DEMO — Simular tools chegando (remover em producao)
+   ═══════════════════════════════════════════════════════════════════ */
+const demoTools = [
+  { name: "executeShell", type: "shell", chat: "Abner", context: "restart whatsplay", params: { cmd: "pm2 restart luna-whatsplay" }, result: "Processo reiniciado com sucesso", status: "success" },
+  { name: "readFile", type: "file", chat: "Venus", context: "ler brain-ask", params: { path: "C:/luna/brain-ask.cjs" }, result: "Arquivo lido: 2847 linhas", status: "success" },
+  { name: "whatsappSendMessage", type: "whatsapp", chat: "Abner", context: "resposta automatica", params: { to: "Abner", message: "Ponte reiniciada" }, result: "Mensagem entregue", status: "success" },
+  { name: "brainSearch", type: "brain", chat: "Sistema", context: "buscar contexto", params: { query: "cliente OnaDance" }, result: "3 resultados encontrados", status: "success" },
+  { name: "executeShell", type: "shell", chat: "Sistema", context: "verificar logs", params: { cmd: "pm2 logs luna-bridge --lines 20" }, result: "Erro: processo nao encontrado", status: "error" },
+];
+
+let demoIndex = 0;
+function addDemoTool() {
+  const tool = demoTools[demoIndex % demoTools.length];
+  demoIndex++;
+
+  addTool({
+    id: Math.random().toString(36).substr(2, 9),
+    ...tool,
+    timestamp: new Date().toLocaleTimeString("pt-BR", { hour12: false })
+  });
+}
+
+// Adicionar primeira tool imediatamente
+setTimeout(addDemoTool, 500);
+
+// Depois a cada 5s
+setInterval(addDemoTool, 5000);
+
+/* ═══════════════════════════════════════════════════════════════════
+   UPDATE PROCESS LIST — de dados PM2 reais
+   ═══════════════════════════════════════════════════════════════════ */
+function updateProcessList(processes) {
+  if (!processes || !Array.isArray(processes)) return;
+
+  processList.innerHTML = processes.map(p => {
+    const statusClass = p.status === "online" ? "online" : 
+                        p.status === "errored" ? "error" : "warning";
+    const statusText = p.status === "online" ? "online" : 
+                       p.status === "errored" ? "erro" : 
+                       p.restarts > 100 ? p.restarts + " restarts" : p.status;
+
+    return `
+      <div class="process-item">
+        <span class="process-name">${escapeHtml(p.name)}</span>
+        <span class="process-status ${statusClass}">
+          <span class="status-dot ${statusClass}"></span>
+          ${statusText}
+        </span>
+      </div>
+    `;
+  }).join("");
+}
+
+console.log("LUNA OPS DECK v4.0 carregado");
+console.log("Atalhos: P=pause, S=som, /=busca, ESC=limpar");
+
+</script>
+
+</body>
+</html>
