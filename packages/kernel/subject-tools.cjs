@@ -1,7 +1,7 @@
 // subject-tools.cjs — Quadro de Assuntos da Luna (decreto owner 2026-12-08)
 // Todo chat tem: assunto atual (titulo) + historico de turnos. Editavel via "P".
 // Niveis: dono (ve tudo) | cliente (so o seu) | luna (sistema).
-const { Pool } = require('C:/Users/Abner/Documents/Luna cto/luna-agent/node_modules/pg');
+const { Pool } = require('pg');
 const pool = new Pool({ connectionString: process.env.DATABASE_URL || 'postgres://luna:luna@localhost:5433/luna' });
 
 async function subjectSet(a, b, c) {

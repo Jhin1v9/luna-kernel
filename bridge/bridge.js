@@ -7,6 +7,19 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { exec, execSync, spawn } = require('child_process');
+// Carrega .env se existir
+try {
+  const envPath = path.join(__dirname, '.env');
+  if (fs.existsSync(envPath)) {
+    const c = fs.readFileSync(envPath, 'utf8');
+    c.split('\n').forEach(l => {
+      const m = l.match(/^([A-Z_]+)=(.*)$/);
+      if (m && !process.env[m[1]]) process.env[m[1]] = m[2].trim();
+    });
+  }
+} catch(e) {}
+
+
 
 // ============ CONFIG ============
 const PORT = parseInt(process.env.BRIDGE_PORT || '8791', 10);
