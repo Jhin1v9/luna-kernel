@@ -1,17 +1,18 @@
 #!/bin/bash
 # ponte-status.sh — verifica e relanca ponte + tunel (Linux)
 # SEMPRE mostra a URL atual no final
-echo "========================================"
-echo "  PONTE STATUS - Luna Bridge v5.0.0"
-echo "========================================"
-echo ""
 
 BRIDGE_DIR="${BRIDGE_DIR:-$HOME/.luna-bridge}"
 ENV_FILE="$BRIDGE_DIR/.env"
 TUNNEL_LOG="$BRIDGE_DIR/tunnel.log"
 
-# Verifica bridge (porta 8791)
-if netstat -tlnp 2>/dev/null | grep -q ':8791'; then
+echo "========================================"
+echo "  PONTE STATUS - Luna Bridge v5.0.0"
+echo "========================================"
+echo ""
+
+# Verifica bridge (porta 8791) — usa ss (moderno) com fallback pro netstat
+if ss -tln 2>/dev/null | grep -q ':8791' || netstat -tln 2>/dev/null | grep -q ':8791'; then
     echo "[OK] Bridge rodando na porta 8791"
 else
     echo "[!!] Bridge DESLIGADO - ligando via PM2..."
@@ -33,10 +34,9 @@ else
     sleep 8
 fi
 
-# Pega a URL atual (sempre mostra, relancou ou nao)
+# Pega a URL atual
 CURRENT_URL=$(grep -o 'https://[^ ]*trycloudflare.com' "$TUNNEL_LOG" 2>/dev/null | tail -1)
 if [ -n "$CURRENT_URL" ]; then
-    # Atualiza .env
     if [ -f "$ENV_FILE" ]; then
         grep -q "^URL=" "$ENV_FILE" 2>/dev/null && sed -i "s|^URL=.*|URL=$CURRENT_URL|" "$ENV_FILE" || echo "URL=$CURRENT_URL" >> "$ENV_FILE"
     else
@@ -54,30 +54,23 @@ else
     echo "[ERRO] Ponte NAO responde"
 fi
 
-# SEMPRE mostra a URL e o token no final
+# SEMPRE mostra URL + token
 echo ""
 echo "========================================"
 echo "  CREDENCIAIS DA PONTE"
 echo "========================================"
+echo ""
 if [ -n "$CURRENT_URL" ]; then
-    echo ""
     echo "  URL:    $CURRENT_URL"
 else
-    echo ""
     echo "  URL:    (nao encontrada — veja $TUNNEL_LOG)"
 fi
-
-if [ -f "$ENV_FILE" ]; then
-    TOKEN=$(grep BRIDGE_TOKEN "$ENV_FILE" 2>/dev/null | cut -d= -f2)
-    if [ -n "$TOKEN" ]; then
-        echo "  Token:  $TOKEN"
-    else
-        echo "  Token:  (nao encontrado no .env)"
-    fi
+TOKEN=$(grep BRIDGE_TOKEN "$ENV_FILE" 2>/dev/null | cut -d= -f2)
+if [ -n "$TOKEN" ]; then
+    echo "  Token:  $TOKEN"
 else
-    echo "  Token:  (arquivo .env nao existe)"
+    echo "  Token:  (nao encontrado)"
 fi
-
 echo ""
 echo "  Teste:  curl http://localhost:8791/health"
 echo ""
