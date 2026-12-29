@@ -1,0 +1,129 @@
+================================================================================
+KIT-PONTE — Luna Bridge v5.0.0
+Nexo Digital — uso interno
+================================================================================
+
+CREDENCIAIS ATUAIS
+------------------
+URL do túnel:  https://<URL_AQUI>.trycloudflare.com
+Token:         <TOKEN_AQUI>  (ou TROCA-ESTE-TOKEN se placeholder)
+
+⚠️ A URL muda a cada reinicio do cloudflared. Sempre verifique o .env mais recente.
+
+COMO USAR
+---------
+1. HEALTH CHECK (público, sem auth):
+   GET https://<URL>/health
+
+2. LISTAR TOOLS (auth):
+   GET https://<URL>/tools
+   Header: Authorization: Bearer <TOKEN>
+
+3. EXECUTAR TOOL (auth):
+   POST https://<URL>/tool
+   Header: Authorization: Bearer <TOKEN>
+   Content-Type: application/json
+
+   Body:
+   {
+     "name": "<nome_da_tool>",
+     "args": { ... }
+   }
+
+4. BATCH (múltiplas tools de uma vez):
+   POST https://<URL>/tools
+   Header: Authorization: Bearer <TOKEN>
+   Body:
+   {
+     "calls": [
+       {"name": "readFile", "args": {"path": "C:\\arquivo.txt"}},
+       {"name": "executeShell", "args": {"command": "echo oi"}},
+       {"name": "brainSearch", "args": {"query": "gemeos"}}
+     ]
+   }
+   Máximo 50 calls. Leituras em paralelo, escritas seriadas.
+
+TOOLS PRINCIPAIS (171+ disponíveis)
+-----------------------------------
+executeShell    — roda shell real (git bash no Windows, bash no Linux)
+readFile        — lê arquivo (retorna com números de linha)
+writeFile       — grava arquivo (⚠️ pode precisar de campo específico, testar)
+appendFile      — adiciona ao final do arquivo
+viewDirectory   — lista diretório
+brainSearch     — busca no brain da Luna (args: {"query": "..."})
+dashboardGetWhatsAppHistory — histórico do WhatsApp
+whatsappSendMessage — envia msg no WhatsApp
+batchExecute    — múltiplas tools em 1 POST
+
+FORMATO DE ARGS (varia por tool!)
+---------------------------------
+- Path tools (readFile, writeFile, viewDirectory): aceitam string ou {"path": "..."}
+- brainSearch: EXIGE objeto {"query": "..."} — array falha
+- executeShell: {"command": "..."}
+- whatsappSendMessage: {"to": "...", "message": "..."}
+
+Quando der erro de params, TENTE O OUTRO FORMATO antes de desistir.
+
+CÓDIGOS DE ERRO
+---------------
+200  — OK
+400  — args inválidos (INVALID_ARGS)
+401  — token errado (AUTH_FAILED)
+404  — tool não existe (TOOL_NOT_FOUND)
+413  — payload >64KB (PAYLOAD_TOO_LARGE)
+500  — erro interno da tool
+502  — crash loop da ponte (ver logs/bridge.log)
+530  — túnel Cloudflare morto (relançar cloudflared)
+
+LIMITES
+-------
+- Resposta >1.5MB → PayloadTooLarge (filtrar output no próprio comando)
+- Request >64KB → 413 (usar gzip+base64 pra arquivos grandes)
+- Timeout de shell: 30s (configurável via timeout_ms no args)
+- Fila serial: 1 tool por vez (batchExecute processa leituras em paralelo)
+
+REGRAS DE OURO
+--------------
+1. NUNCA rode git push pela ponte — use a API do GitHub direto
+2. NUNCA encadeie comandos longos (>30s) — o executor mata, mas a fila pode travar
+3. SEMPRE use batchExecute pra rajadas de leitura — muito mais rápido
+4. Pra arquivos grandes: grave em chunks de ~900 chars via executeShell + node
+5. Se a fila travar (tudo timeout): pm2 restart luna-bridge2 no PC
+
+EXEMPLO COMPLETO (Python)
+-------------------------
+import urllib.request, json
+
+URL = "https://<URL>.trycloudflare.com"
+TOKEN = "<TOKEN>"
+
+def bridge_tool(name, args=None, timeout=30):
+    data = json.dumps({"name": name, "args": args or {}}).encode()
+    req = urllib.request.Request(
+        URL + "/tool",
+        data=data,
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {TOKEN}"
+        }
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode())
+
+# Exemplo: listar arquivos
+result = bridge_tool("viewDirectory", {"path": "C:\\Users\\Abner\\Documents"})
+print(result)
+
+# Exemplo: shell
+result = bridge_tool("executeShell", {"command": "echo oi"})
+print(result)
+
+# Exemplo: batch
+result = bridge_tool("batchExecute", {"calls": [
+    {"name": "readFile", "args": {"path": "C:\\luna-bridge\\.env"}},
+    {"name": "executeShell", "args": {"command": "pm2 list"}},
+    {"name": "brainSearch", "args": {"query": "ponte"}}
+]})
+print(result)
+
+================================================================================
